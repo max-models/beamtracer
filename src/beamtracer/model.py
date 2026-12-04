@@ -662,6 +662,11 @@ class BeamOptics:
             trace.current = np.concatenate(self.comm.allgather(trace.current))
         if trace.species is not None:
             trace.species = np.concatenate(self.comm.allgather(trace.species))
+        if trace.end is not None:
+            trace.end = np.concatenate(self.comm.allgather(trace.end), axis=1)
+            trace.end_velocity = np.concatenate(
+                self.comm.allgather(trace.end_velocity), axis=1
+            )
         trace.status = np.concatenate(self.comm.allgather(trace.status))
         trace.electrode = np.concatenate(self.comm.allgather(trace.electrode))
         trace.trajectories = [
