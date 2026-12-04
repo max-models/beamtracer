@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import numpy as np
 import pytest
+from scipy.constants import atomic_mass, e
 from simgeometry import EmitterTip2D
 
 from beamtracer import BeamOptics, ObjectParams, ShapeParams, SymbolicSpaceFunction
-from beamtracer.electrospray import HyperboloidField, tip_facing_plane
+from beamtracer.electrospray import (
+    EmittedSpecies,
+    HyperboloidField,
+    apex_emission,
+    tip_facing_plane,
+)
 
 RADIUS, GAP, VOLTAGE = 5e-6, 100e-6, 1000.0
 
@@ -84,3 +92,92 @@ def test_the_solved_field_of_a_tip_facing_a_plane():
     s = np.array([0.2, 0.5, 0.8]) * GAP
     e_x = model.electric_field_at(2 * GAP - s, np.zeros(3))[0]
     np.testing.assert_allclose(e_x, field.axis_field(s), rtol=0.03)
+
+
+SPECIES = [
+    EmittedSpecies("EMI+", 0.5, 111.17),
+    EmittedSpecies("(EMI-BF4)EMI+", 0.4, "309.15 u"),
+    EmittedSpecies("(EMI-BF4)2EMI+", 0.1, 507.13),
+]
+
+
+def test_emitted_species_checks():
+    assert SPECIES[1].mass == pytest.approx(309.15)
+    with pytest.raises(ValueError):
+        EmittedSpecies("x", 1.5, 100.0)
+    with pytest.raises(ValueError):
+        EmittedSpecies("x", 0.5, 100.0, charge=0.0)
+
+
+def test_apex_emission_starts_on_the_cap():
+    config = tip_facing_plane(RADIUS, GAP, VOLTAGE)
+    tip = config.objects["tip"]
+    beams = apex_emission(tip, 3e-7, SPECIES, cap_angle=20.0, energy=2.0)
+    assert [beam.name for beam in beams] == [s.name for s in SPECIES]
+    for beam, species in zip(beams, SPECIES, strict=True):
+        position, velocity = np.array(beam.position), np.array(beam.velocity)
+        centre = np.array([GAP - RADIUS, 0.0, 0.0])
+        distance = np.linalg.norm(position - centre, axis=1)
+        np.testing.assert_allclose(distance, 1.01 * RADIUS)
+        polar = np.degrees(np.arccos((position[:, 0] - centre[0]) / distance))
+        assert polar.max() < 20.0 and polar.min() > 0.0
+        # along the normal with the start energy
+        speed = np.linalg.norm(velocity, axis=1)
+        normal = (position - centre) / distance[:, None]
+        np.testing.assert_allclose(velocity / speed[:, None], normal, atol=1e-12)
+        energy = 0.5 * species.mass * atomic_mass * speed**2 / e
+        np.testing.assert_allclose(energy, 2.0)
+        assert sum(beam.current) == pytest.approx(3e-7 * species.fraction)
+    # a tip pointing toward -x
+    flipped = ObjectParams(
+        "emitter_tip", "dirichlet", -VOLTAGE, axis=0, position=0.0, base=GAP,
+        apex=0.0, apex_radius=RADIUS, half_angle=20.0,
+    )  # fmt: skip
+    (beam,) = apex_emission(flipped, 1e-7, [EmittedSpecies("BF4-", 1.0, 86.8, -1.0)])
+    assert np.all(np.array(beam.velocity)[:, 0] < 0.0)
+    position = np.array(beam.position)
+    np.testing.assert_allclose(
+        np.hypot(position[:, 0] - RADIUS, position[:, 1]), 1.01 * RADIUS
+    )
+    assert position[0, 0] < 0.0
+
+
+def test_apex_emission_checks():
+    tip = tip_facing_plane(RADIUS, GAP, VOLTAGE).objects["tip"]
+    plate = ObjectParams("circle", "dirichlet", 0.0, midpoint=(0.0, 0.0), radius=1e-3)
+    with pytest.raises(ValueError, match="emitter_tip"):
+        apex_emission(plate, 1e-7, SPECIES)
+    with pytest.raises(ValueError, match="axis"):
+        apex_emission(dataclasses.replace(tip, position=1e-5), 1e-7, SPECIES)
+    with pytest.raises(ValueError, match="sum to 1"):
+        apex_emission(tip, 1e-7, SPECIES[:2])
+    with pytest.raises(ValueError, match="cap_angle"):
+        apex_emission(tip, 1e-7, SPECIES, cap_angle=0.0)
+    with pytest.raises(ValueError, match="positive"):
+        apex_emission(tip, 0.0, SPECIES)
+
+
+def test_the_emitted_beam_gains_the_potential_drop():
+    config = tip_facing_plane(RADIUS, GAP, VOLTAGE)
+    beams = apex_emission(config.objects["tip"], 3e-7, SPECIES, energy=1.0)
+    plane = 2 * GAP - 0.5e-6
+    model = BeamOptics(
+        config.replace(beams=beams, diagnostic_planes=[plane], tolerance=1e-3)
+    ).run()
+    assert model.stats["transmitted"] == model.stats["launched"] == 3 * 50
+    assert model.stats["converged"]
+    hits = model.plane(plane)
+    field = HyperboloidField(RADIUS, GAP, VOLTAGE)
+    start = np.array(beams[0].position)
+    drop = field.potential(2 * GAP - start[:, 0], start[:, 1]) - field.potential(
+        0.5e-6, 0.0
+    )
+    for number, species in enumerate(SPECIES):
+        mine = hits.species == number
+        assert hits.current[mine].sum() == pytest.approx(3e-7 * species.fraction)
+        speed2 = np.sum(hits.velocity[:, mine] ** 2, axis=0)
+        energy = 0.5 * species.mass * atomic_mass * speed2 / e
+        # to 0.1% of the voltage: the solved potential at the start and 300 nA of space charge
+        assert np.mean(energy) == pytest.approx(1.0 + drop.mean(), abs=1.0)
+        # each start interpolated in a cell a third of a micron wide: 0.2% of the voltage
+        np.testing.assert_allclose(energy, 1.0 + drop.mean(), atol=2.0)

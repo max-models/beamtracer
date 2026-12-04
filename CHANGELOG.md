@@ -24,6 +24,9 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `beamtracer.electrospray` with `HyperboloidField`, the exact potential of a hyperboloidal
   tip facing a grounded plane, and `tip_facing_plane`, that geometry with nested boxes at the
   apex. The example "Emitter field" checks the solved field against it.
+- Emission from an emitter's apex: `beamtracer.electrospray.apex_emission` turns a current
+  and its species (`EmittedSpecies`: fraction, mass, charge) into `ParticleBeam`s starting
+  on the apex's spherical cap, normal to it, in rings of equal current.
 - `BeamOptics` runs without beams: the vacuum field of the electrodes.
 - `BeamOptics.surface_fields` takes every surface node from the finest box it is in, so
   refining around a sharp electrode resolves its field (it read the base mesh only).
