@@ -113,19 +113,27 @@ def test_emitted_species_checks():
 def test_apex_emission_starts_on_the_cap():
     config = tip_facing_plane(RADIUS, GAP, VOLTAGE)
     tip = config.objects["tip"]
-    beams = apex_emission(tip, 3e-7, SPECIES, cap_angle=20.0, energy=2.0)
+    tan_theta = np.tan(np.radians(tip.half_angle))
+    a = RADIUS / tan_theta**2
+    beams = apex_emission(tip, 3e-7, SPECIES, cap_angle=60.0, energy=2.0)
     assert [beam.name for beam in beams] == [s.name for s in SPECIES]
     for beam, species in zip(beams, SPECIES, strict=True):
         position, velocity = np.array(beam.position), np.array(beam.velocity)
-        centre = np.array([GAP - RADIUS, 0.0, 0.0])
-        distance = np.linalg.norm(position - centre, axis=1)
-        np.testing.assert_allclose(distance, 1.01 * RADIUS)
-        polar = np.degrees(np.arccos((position[:, 0] - centre[0]) / distance))
-        assert polar.max() < 20.0 and polar.min() > 0.0
-        # along the normal with the start energy
         speed = np.linalg.norm(velocity, axis=1)
-        normal = (position - centre) / distance[:, None]
-        np.testing.assert_allclose(velocity / speed[:, None], normal, atol=1e-12)
+        normal = velocity / speed[:, None]
+        # an offset of 1% of the apex radius from the tip's surface, along its normal
+        surface = position - 0.01 * RADIUS * normal
+        u = GAP - surface[:, 0]
+        np.testing.assert_allclose(
+            surface[:, 1], tan_theta * np.sqrt(u**2 + 2 * a * u), atol=1e-15
+        )
+        slope = tan_theta * (u + a) / np.sqrt(u**2 + 2 * a * u)
+        np.testing.assert_allclose(normal[:, 1] / normal[:, 0], 1.0 / slope)
+        polar = np.degrees(np.arctan2(normal[:, 1], normal[:, 0]))
+        assert polar.max() < 60.0 and polar.min() > 0.0
+        assert not np.any(tip.build().contains_points(xp.asarray(position[:, :2].T)))
+        # the rings have equal areas: the outer ones are narrower in angle
+        assert np.all(np.diff(np.diff(polar)) < 0.0)
         energy = 0.5 * species.mass * atomic_mass * speed**2 / e
         np.testing.assert_allclose(energy, 2.0)
         assert sum(beam.current) == pytest.approx(3e-7 * species.fraction)
@@ -136,11 +144,7 @@ def test_apex_emission_starts_on_the_cap():
     )  # fmt: skip
     (beam,) = apex_emission(flipped, 1e-7, [EmittedSpecies("BF4-", 1.0, 86.8, -1.0)])
     assert np.all(np.array(beam.velocity)[:, 0] < 0.0)
-    position = np.array(beam.position)
-    np.testing.assert_allclose(
-        np.hypot(position[:, 0] - RADIUS, position[:, 1]), 1.01 * RADIUS
-    )
-    assert position[0, 0] < 0.0
+    assert np.all(np.array(beam.position)[:, 0] < 0.01 * RADIUS)
 
 
 def test_apex_emission_checks():
@@ -154,6 +158,8 @@ def test_apex_emission_checks():
         apex_emission(tip, 1e-7, SPECIES[:2])
     with pytest.raises(ValueError, match="cap_angle"):
         apex_emission(tip, 1e-7, SPECIES, cap_angle=0.0)
+    with pytest.raises(ValueError, match="cap_angle"):
+        apex_emission(tip, 1e-7, SPECIES, cap_angle=90.0 - tip.half_angle)
     with pytest.raises(ValueError, match="positive"):
         apex_emission(tip, 0.0, SPECIES)
 
