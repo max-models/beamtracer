@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import cunumpy as xp
 import numpy as np
 import pytest
 from simgeometry import EmitterTip2D
@@ -65,7 +66,7 @@ def test_the_emitter_tip_shape():
     assert electrode.to_dict()["half_angle"] == shape.to_dict()["half_angle"]
     tip = electrode.build()
     assert isinstance(tip, EmitterTip2D)
-    inside = tip.contains_points(np.array([[50e-6, 50e-6], [0.0, 1e-4]]))
+    inside = xp.to_numpy(tip.contains_points(xp.asarray([[50e-6, 50e-6], [0.0, 1e-4]])))
     np.testing.assert_array_equal(inside, [True, False])
 
 
