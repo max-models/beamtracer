@@ -28,8 +28,9 @@ Metal kernels, through [cunumpy](https://github.com/max-models/cunumpy).
 (SciPy’s differential evolution, or a scan) in parallel processes, with
 constraints, penalised failures and a resumable record of every
 evaluation; its problems are an einzel lens
-(`beamtracer.optimization.einzel`) and a negative-ion beamlet
-(`beamtracer.optimization.beamlet`).
+(`beamtracer.optimization.einzel`), a negative-ion beamlet
+(`beamtracer.optimization.beamlet`) and an electrospray emitter
+(`beamtracer.optimization.emitter`).
 
 Documentation: <https://max-models.github.io/beamtracer/>
 

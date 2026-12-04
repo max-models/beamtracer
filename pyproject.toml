@@ -44,6 +44,8 @@ dependencies = [
   "simgeometry>=0.1.1",
   # boundary values given as expressions of x, y
   "sympy",
+  # the threads of each worker of the design searches
+  "threadpoolctl",
   # the imposed fields: field maps (FieldMap) in the shared netCDF layout
   "takeout>=0.1.0",
   # NodeField.evaluate

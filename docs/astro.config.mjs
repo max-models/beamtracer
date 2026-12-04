@@ -35,6 +35,7 @@ export default defineDocs({
 			'beamtracer.optimization.search': 'Optimiser',
 			'beamtracer.optimization.einzel': 'Einzel lens',
 			'beamtracer.optimization.beamlet': 'H- beamlet',
+			'beamtracer.optimization.emitter': 'Emitter',
 		},
 	},
 	// the docs are organised by the kind of simulation: each section has an overview, the
@@ -137,6 +138,7 @@ export default defineDocs({
 				{ label: 'Einzel lens', slug: 'examples/einzel-lens-optimization' },
 				{ label: 'Einzel lens design map', slug: 'example-scripts/einzel-lens-design-map' },
 				{ label: 'Negative-ion beamlet', slug: 'examples/negative-ion-beamlet-optimization' },
+				{ label: 'Emitter design', slug: 'examples/emitter-design' },
 				{
 					label: 'Equations',
 					collapsed: true,
@@ -145,6 +147,7 @@ export default defineDocs({
 						{ label: 'Optimiser', link: '/numerics/optimization-search/' },
 						{ label: 'Einzel lens', link: '/numerics/optimization-einzel/' },
 						{ label: 'H- beamlet', link: '/numerics/optimization-beamlet/' },
+						{ label: 'Emitter', link: '/numerics/optimization-emitter/' },
 					],
 				},
 			],

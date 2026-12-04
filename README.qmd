@@ -27,8 +27,9 @@ CUDA), and the field gather and the charge deposit are Pyccel, NumPy, CUDA and M
 through [cunumpy](https://github.com/max-models/cunumpy). `beamtracer.optimization` searches over
 the parameters of a design (SciPy's differential evolution, or a scan) in parallel
 processes, with constraints, penalised failures and a resumable record of every
-evaluation; its problems are an einzel lens (`beamtracer.optimization.einzel`) and a
-negative-ion beamlet (`beamtracer.optimization.beamlet`).
+evaluation; its problems are an einzel lens (`beamtracer.optimization.einzel`), a
+negative-ion beamlet (`beamtracer.optimization.beamlet`) and an electrospray emitter
+(`beamtracer.optimization.emitter`).
 
 Documentation: <https://max-models.github.io/beamtracer/>
 
