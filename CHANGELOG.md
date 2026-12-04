@@ -28,6 +28,18 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and its species (`EmittedSpecies`: fraction, mass, charge) into `ParticleBeam`s starting
   on the tip where its normal lies within a cap angle of the axis, normal to the surface, in
   rings of equal area and current.
+- Fragmentation in flight: `FragmentationParams(channels, strata)` takes plasmacoll's
+  `Decay` channels (e.g. `EMI_BF4.fragmentation(1, ...)`, field-enhanced rates); a beam ion
+  decays into a lighter ion, a species of its own (`"<ion> from <parent>"`, decaying again in
+  a chain), and a neutral that flies straight to an electrode or out of the mesh
+  (`TraceResult.neutrals`). Every decaying trajectory is split into `strata` copies that
+  decay at evenly spaced quantiles of the decay time, without random noise
+  (`beamtracer.solver.fragmentation`). NumPy tracer, 2D.
+- `beamtracer.electrospray.emitter_and_extractor`, an emitter tip and its extractor plate,
+  and `emitter_performance`, an `xarray.Dataset` of the thrust (ions and neutrals), the
+  specific impulse, the efficiencies, the electrode currents, the lost current and the
+  angular distributions at a plane. The example "Single emitter" traces an EMI-BF4 emitter.
+- `TraceResult.current`, every trajectory's current, and `BeamOptics.species_charge`.
 - `BeamOptics` runs without beams: the vacuum field of the electrodes.
 - `BeamOptics.surface_fields` takes every surface node from the finest box it is in, so
   refining around a sharp electrode resolves its field (it read the base mesh only).

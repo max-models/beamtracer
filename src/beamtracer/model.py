@@ -58,6 +58,7 @@ from beamtracer.solver import (
     vlasov_iterate,
 )
 from beamtracer.solver.adaptive import AdaptiveRefinement
+from beamtracer.solver.fragmentation import NeutralFragments
 from beamtracer.solver.mesh3d import FACES_3D, Electrode3D, IonOpticsMesh3D
 from beamtracer.solver.refinement import PatchedElectricField, Refinement
 from beamtracer.solver.tracer3d import BeamTracer3D, beam_on_surface
@@ -323,6 +324,29 @@ class BeamOptics:
         self.species_mass = np.array(
             [beam.mass * constants.atomic_mass for beam in config.beams]
         )
+        #: The charge of every species [e].
+        self.species_charge = np.array([float(beam.charge) for beam in config.beams])
+        fragmentation = (
+            None
+            if config.fragmentation is None
+            else config.fragmentation.build(self.species_names)
+        )
+        if fragmentation is not None:
+            # the products keep the charge of their parent
+            charges = dict(zip(self.species_names, self.species_charge, strict=True))
+            for decay in fragmentation.channels:
+                charges.setdefault(decay.ion, charges.get(decay.parent, 1.0))
+            self.species_charge = np.concatenate(
+                [
+                    self.species_charge,
+                    [charges.get(c.parent, 1.0) for c in fragmentation.channels],
+                ]
+            )
+            # the product ions are species of their own, after the beams
+            self.species_names = list(fragmentation.names)
+            self.species_mass = np.concatenate(
+                [self.species_mass, fragmentation.ion_mass]
+            )
         self._state: VlasovState | None = None
         self._is_finished = False
         self._fields: dict[tuple[str, bool], Field] = {}
@@ -381,6 +405,7 @@ class BeamOptics:
                 if config.charge_changing is None
                 else config.charge_changing.build()
             ),
+            fragmentation=fragmentation,
         )
         self.tracer.stream = self.rank  # every rank its own analog charge changes
 
@@ -486,6 +511,12 @@ class BeamOptics:
             trace.fractions = np.concatenate(
                 self.comm.allgather(trace.fractions), axis=1
             )
+        if trace.neutrals is not None:
+            trace.neutrals = NeutralFragments.concatenate(
+                self.comm.allgather(trace.neutrals)
+            )
+        if trace.current is not None:
+            trace.current = np.concatenate(self.comm.allgather(trace.current))
         trace.status = np.concatenate(self.comm.allgather(trace.status))
         trace.electrode = np.concatenate(self.comm.allgather(trace.electrode))
         trace.trajectories = [
