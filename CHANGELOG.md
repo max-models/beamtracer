@@ -45,6 +45,14 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   full energy), `time_of_flight` (a gated beam at a detector beyond the plane) and
   `faraday_cup` (the current per solid angle on a sphere about the apex), each an
   `xarray.DataArray` by species; in the example "Single emitter".
+- Field-dependent emission: `BeamOpticsConfig.emission` (`ApexEmissionParams`) adds the
+  beams of an emitter tip, of a given current or of the current of an emission law,
+  `FieldEvaporation` (ion evaporation over the solvation energy lowered by the field of an
+  unresolved Taylor cone, a multiple of the apex field). The current follows the apex field
+  with the beam's space charge every Vlasov iteration, mixed in its logarithm
+  (`BeamOptics.emission_current`, `BeamOptics.emission_history`). The example "Single
+  emitter" fits the enhancement and shows the current, thrust and specific impulse against
+  the voltage.
 - `BeamOptics` runs without beams: the vacuum field of the electrodes.
 - `BeamOptics.surface_fields` takes every surface node from the finest box it is in, so
   refining around a sharp electrode resolves its field (it read the base mesh only).
@@ -91,6 +99,13 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   geometry, the vector potential on patchwork's `NodalPoisson` in 3D. The 3D kernel
   (Pyccel and CUDA) takes `has_j` and `current`. Checked against the generalised perveance
   `K (1 - f - beta^2)` of a drifting beam in all three geometries.
+
+### Fixed
+
+- The surface field at a node less than half a cell off an electrode's surface: it was
+  taken over the tiny distance to the surface, where the node's potential is too inaccurate,
+  and came out far too large (fifty times at the apex of an emitter tip); it is now
+  extrapolated to the surface from the next two edges.
 
 ### Changed
 

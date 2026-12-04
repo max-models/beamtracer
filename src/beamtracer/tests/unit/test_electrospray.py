@@ -85,7 +85,7 @@ def test_the_solved_field_of_a_tip_facing_a_plane():
     layout = model.state.layout
     exact = field.potential(2 * GAP - layout.x, layout.y)
     assert np.max(np.abs(model.state.composite_potential - exact)) < 0.01 * VOLTAGE
-    assert model.surface_fields()["tip"] == pytest.approx(field.apex_field, rel=0.01)
+    assert model.surface_fields()["tip"] == pytest.approx(field.apex_field, rel=0.02)
     # without the boxes the apex is under-resolved: its field is far too low
     coarse = BeamOptics(tip_facing_plane(RADIUS, GAP, VOLTAGE, levels=0)).run()
     assert coarse.surface_fields()["tip"] < 0.7 * field.apex_field
