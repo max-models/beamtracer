@@ -63,6 +63,7 @@ export default defineDocs({
 				{ label: 'Graded beam axis', slug: 'example-scripts/graded-beam-axis' },
 				{ label: 'Electrostatic quadrupole', slug: 'examples/quadrupole-3d' },
 				{ label: 'Relativistic electrons', slug: 'example-scripts/relativistic-electrons' },
+				{ label: 'Emitter field', slug: 'examples/emitter-field' },
 				{
 					label: 'Equations',
 					collapsed: true,

@@ -99,6 +99,18 @@ class BeamParticles:
     species: np.ndarray
 
     @staticmethod
+    def empty() -> BeamParticles:
+        """Return a set of no particles."""
+        return BeamParticles(
+            np.zeros((3, 0)),
+            np.zeros((3, 0)),
+            np.zeros(0),
+            np.zeros(0),
+            np.zeros(0),
+            np.zeros(0, dtype=np.int32),
+        )
+
+    @staticmethod
     def concatenate(parts: Sequence[BeamParticles]) -> BeamParticles:
         """Join several particle sets."""
         return BeamParticles(

@@ -41,6 +41,7 @@ OBJECT_TYPES = (
     "cylinder",
     "tube",
     "cone",
+    "emitter_tip",
 )
 
 
@@ -534,6 +535,7 @@ _OBJECT_ARGUMENTS = {
     "cylinder": ("start", "end", "radius"),
     "tube": ("start", "end", "inner_radius", "outer_radius"),
     "cone": ("start", "end", "start_radius", "end_radius"),
+    "emitter_tip": ("axis", "position", "base", "apex", "apex_radius", "half_angle"),
 }
 
 #: The geometry entries of a shape, in the order of `ShapeParams`.
@@ -550,6 +552,10 @@ _GEOMETRY = (
     "outer_radius",
     "start_radius",
     "end_radius",
+    "base",
+    "apex",
+    "apex_radius",
+    "half_angle",
 )
 
 #: The shapes of a 3D grid (the others are 2D).
@@ -571,7 +577,7 @@ class ShapeParams:
     midpoint: Any = unit_field("m", None)
     side_lengths: Any = unit_field("m", None)
     radius: float | None = unit_field("m", None)
-    axis: str | None = None
+    axis: int | None = None
     position: float | None = unit_field("m", None)
     start: Any = unit_field("m", None)
     end: Any = unit_field("m", None)
@@ -579,6 +585,10 @@ class ShapeParams:
     outer_radius: float | None = unit_field("m", None)
     start_radius: float | None = unit_field("m", None)
     end_radius: float | None = unit_field("m", None)
+    base: float | None = unit_field("m", None)
+    apex: float | None = unit_field("m", None)
+    apex_radius: float | None = unit_field("m", None)
+    half_angle: float | None = unit_field("deg", None)
 
     def __post_init__(self) -> None:
         """Convert the lengths to metres and check the type."""
@@ -600,6 +610,7 @@ class ShapeParams:
             Cone,
             Cuboid,
             Cylinder,
+            EmitterTip2D,
             Line,
             Polygon,
             Rectangle,
@@ -620,6 +631,7 @@ class ShapeParams:
             "cylinder": Cylinder,
             "tube": Tube,
             "cone": Cone,
+            "emitter_tip": EmitterTip2D,
         }
         return classes[self.type](**self.arguments(), bc=bc)
 
@@ -633,7 +645,7 @@ class ShapeParams:
                 continue
             value = getattr(self, key)
             if value is not None:
-                params[key] = with_unit(value, "m")
+                params[key] = with_unit(value, "deg" if key == "half_angle" else "m")
         return params
 
     @classmethod
@@ -667,7 +679,7 @@ class ObjectParams:
     midpoint: Any = unit_field("m", None)
     side_lengths: Any = unit_field("m", None)
     radius: float | None = unit_field("m", None)
-    axis: str | None = None
+    axis: int | None = None
     position: float | None = unit_field("m", None)
     start: Any = unit_field("m", None)
     end: Any = unit_field("m", None)
@@ -675,6 +687,10 @@ class ObjectParams:
     outer_radius: float | None = unit_field("m", None)
     start_radius: float | None = unit_field("m", None)
     end_radius: float | None = unit_field("m", None)
+    base: float | None = unit_field("m", None)
+    apex: float | None = unit_field("m", None)
+    apex_radius: float | None = unit_field("m", None)
+    half_angle: float | None = unit_field("deg", None)
     shapes: list[ShapeParams] | None = None
 
     def __post_init__(self) -> None:
