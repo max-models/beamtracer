@@ -553,6 +553,7 @@ class BeamOptics:
             energy=emission.energy,
             offset=emission.offset,
             num_particles=emission.num_particles,
+            planar=not self.mesh.cylindrical,
         )
 
     def _particles(self, update: bool = True) -> tuple[BeamParticles, float]:
@@ -659,6 +660,8 @@ class BeamOptics:
             )
         if trace.current is not None:
             trace.current = np.concatenate(self.comm.allgather(trace.current))
+        if trace.species is not None:
+            trace.species = np.concatenate(self.comm.allgather(trace.species))
         trace.status = np.concatenate(self.comm.allgather(trace.status))
         trace.electrode = np.concatenate(self.comm.allgather(trace.electrode))
         trace.trajectories = [
