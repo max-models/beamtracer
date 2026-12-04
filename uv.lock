@@ -3496,14 +3496,15 @@ web = [
 
 [[package]]
 name = "plasmacoll"
-version = "0.5.0"
-source = { git = "https://github.com/max-models/plasmacoll?branch=devel#4efe16ee876adf9aaf381822541c00d614367993" }
+version = "0.6.0"
+source = { git = "https://github.com/max-models/plasmacoll?branch=devel#411ed9f0622fa50f34dcd2c1c1e41605e42c565a" }
 dependencies = [
     { name = "cunumpy" },
     { name = "methodcard" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "numpy", version = "2.5.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "pyccel", marker = "sys_platform != 'emscripten'" },
     { name = "scope-profiler" },
 ]
 
