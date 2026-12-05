@@ -66,6 +66,19 @@ def _exit_with(parent: int) -> None:
     threading.Thread(target=watch, daemon=True, name="exit-with-parent").start()
 
 
+def _start_worker(parent: int, threads: int) -> None:
+    """Share the CPUs among the workers and end this one with the process ``parent``.
+
+    Each worker's thread pools (OpenMP of the compiled kernels, BLAS) get ``threads``
+    threads: left at one per CPU in every worker they oversubscribe the machine, which
+    slowed a NumPy trace twentyfold.
+    """
+    from threadpoolctl import threadpool_limits
+
+    threadpool_limits(threads)
+    _exit_with(parent)
+
+
 def failed(problem: Problem, values: dict[str, float], message: str) -> Evaluation:
     """Return the failed evaluation of a design: NaN objectives and constraints."""
     return Evaluation(
@@ -119,8 +132,8 @@ class WorkerPool:
         self._executor = ProcessPoolExecutor(
             max_workers=self.workers,
             mp_context=self.mp_context,
-            initializer=_exit_with,
-            initargs=(os.getpid(),),
+            initializer=_start_worker,
+            initargs=(os.getpid(), max(1, (os.cpu_count() or 1) // self.workers)),
         )
 
     def __init__(

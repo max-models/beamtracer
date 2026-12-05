@@ -18,7 +18,9 @@ does not import it): a function of the configuration that returns an
 
 `beamtracer.optimization.einzel` is a first problem: an einzel lens solved with
 `beamtracer.BeamOptics`; `beamtracer.optimization.beamlet` the second, the
-extraction of a negative-ion beamlet from a plasma with the same searches.
+extraction of a negative-ion beamlet from a plasma with the same searches;
+`beamtracer.optimization.emitter` an electrospray emitter, its divergence against the
+propellant it leaves on its extractor.
 
 A minimal search::
 

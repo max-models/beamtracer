@@ -59,6 +59,15 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   flanks. `emitter_performance` adds `electrode_mass_flow`, the propellant (ions and
   neutrals) each electrode takes, and `TraceResult.species` is every trajectory's species at
   its end. The example "Single emitter" shows the extractor current against the offset.
+- `beamtracer.optimization.emitter.Emitter`: an electrospray emitter as a design problem
+  over the apex radius, half-angle, gap, hole and voltage, with the objectives `divergence`
+  (the 95% half-angle) and `impingement` (the share of the emitted mass on the extractor)
+  and the constraints `impingement`, `divergence` and `thrust`; in the example "Emitter
+  design".
+- The workers of the design searches share the CPUs: each one's thread pools (OpenMP of the
+  compiled kernels, BLAS) get its share (`threadpoolctl`, a new dependency). Left at one
+  thread per CPU in every worker they oversubscribed the machine, which slowed the NumPy
+  tracer twenty- to thirtyfold in a pool of two.
 - `BeamOptics` runs without beams: the vacuum field of the electrodes.
 - `BeamOptics.surface_fields` takes every surface node from the finest box it is in, so
   refining around a sharp electrode resolves its field (it read the base mesh only).
