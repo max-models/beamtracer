@@ -576,3 +576,154 @@ def emitter_performance(model: Any, x: float, *, bins: int = 45) -> Any:
         "angle": ("angle", angle, {"units": "deg", "long_name": "angle to the axis"}),
     }
     return xr.Dataset(data, coords=coords, attrs={"plane": float(x)})
+
+
+def _plane_ions(model: Any, x: float) -> tuple[Any, np.ndarray, np.ndarray]:
+    """The forward crossings of the plane ``x``, their charges [C] and masses [kg]."""
+    hits = model.plane(x)
+    forward = hits.direction > 0
+    charge = model.species_charge[hits.species[forward]] * constants.e
+    mass = model.species_mass[hits.species[forward]]
+    point, velocity = hits.point[:, forward], hits.velocity[:, forward]
+    return (
+        (point, velocity, hits.current[forward], hits.species[forward]),
+        charge,
+        mass,
+    )
+
+
+@method(
+    equations={
+        "retarding": r"I(V_r) = \sum_i I_i\, [W_i / q_i > V_r], \qquad W_i = \tfrac{1}{2} m_i v_{x,i}^2 \text{ (normal) or } \tfrac{1}{2} m_i |\mathbf{v}_i|^2",
+        "time_of_flight": r"I(t) = \sum_i I_i\, [t_i > t], \qquad t_i = \frac{L}{v_{x,i}}",
+        "faraday_cup": r"\frac{dI}{d\Omega}(\vartheta) = \frac{1}{2 \pi \sin\vartheta\, \Delta\vartheta} \sum_{\vartheta_i \in \Delta\vartheta} I_i, \qquad \mathbf{x}_i + s\, \mathbf{v}_i \text{ on the sphere } |\mathbf{x} - \mathbf{x}_\mathrm{apex}| = D",
+    },
+    assumptions=(
+        r"the ions crossing the diagnostic plane fly on straight, without field or decays, to the instruments beyond it",
+        r"retarding-potential analyser: an ideal grid that passes the ions whose energy per charge (of the motion normal to it, or all of it) exceeds the grid's potential; the energy distribution is $-dI/dV_r$",
+        r"time of flight: the beam gated off at $t = 0$ at the plane, a detector at distance $L$ beyond it: the current still arriving at time $t$",
+        r"angular Faraday cup: the current per solid angle on a sphere of radius $D$ about the apex, by the polar angle $\vartheta$ of the point where each ion crosses it",
+    ),
+)
+def retarding_potential(
+    model: Any, x: float, potentials: Any, *, normal: bool = True
+) -> Any:
+    """Return the current [A] a retarding-potential analyser at the plane ``x`` passes.
+
+    An `xarray.DataArray` against the retarding ``potentials`` [V] and the species: the
+    ions whose energy per charge exceeds the potential, of their motion normal to the
+    plane (``normal``) or of all of it. ``-dI/dV`` is the energy distribution.
+    """
+    import xarray as xr
+
+    (point, velocity, current, species), charge, mass = _plane_ions(model, x)
+    speed2 = velocity[0] ** 2 if normal else np.sum(velocity**2, axis=0)
+    energy = 0.5 * mass * speed2 / np.abs(charge)
+    potentials = np.asarray(potentials, dtype=float)
+    names = list(model.species_names)
+    passed = np.array(
+        [
+            [np.sum(current[(species == k) & (energy > v)]) for v in potentials]
+            for k in range(len(names))
+        ]
+    ).reshape(len(names), potentials.size)
+    return xr.DataArray(
+        passed,
+        coords={
+            "species": names,
+            "potential": (
+                "potential",
+                potentials,
+                {"units": "V", "long_name": "retarding potential"},
+            ),
+        },
+        dims=("species", "potential"),
+        attrs={"units": "A", "long_name": "current through the analyser"},
+    )
+
+
+def time_of_flight(model: Any, x: float, distance: float, times: Any) -> Any:
+    """Return the current [A] at a detector ``distance`` [m] beyond the plane ``x``.
+
+    The beam is gated off at the plane at ``t = 0``: an `xarray.DataArray` of the
+    current still arriving at the ``times`` [s], by species. Each step down is a
+    species of mass per charge ``2 V t^2 / L^2`` for the ions of energy per charge ``V``.
+    """
+    import xarray as xr
+
+    (point, velocity, current, species), charge, mass = _plane_ions(model, x)
+    arrival = distance / velocity[0]
+    times = np.asarray(times, dtype=float)
+    names = list(model.species_names)
+    signal = np.array(
+        [
+            [np.sum(current[(species == k) & (arrival > t)]) for t in times]
+            for k in range(len(names))
+        ]
+    ).reshape(len(names), times.size)
+    return xr.DataArray(
+        signal,
+        coords={
+            "species": names,
+            "time": ("time", times, {"units": "s", "long_name": "time after the gate"}),
+        },
+        dims=("species", "time"),
+        attrs={"units": "A", "long_name": "detector current"},
+    )
+
+
+def faraday_cup(
+    model: Any, x: float, distance: float, *, bins: int = 45, apex: float | None = None
+) -> Any:
+    """Return the current per solid angle [A/sr] on a sphere about the emitter's apex.
+
+    The ions crossing the plane ``x`` fly straight on to the sphere of radius
+    ``distance`` [m] about the apex (``apex`` [m] on the axis, by default that of the
+    model's ``"emitter_tip"``), as an angular Faraday cup swept around it sees them: an
+    `xarray.DataArray` against the polar angle (``bins`` bins from 0 to 90°) and the
+    species. The sphere must lie beyond the plane.
+    """
+    import xarray as xr
+
+    if apex is None:
+        tips = [o for o in model.config.objects.values() if o.type == "emitter_tip"]
+        if not tips:
+            raise ValueError("give the apex: the model has no 'emitter_tip' electrode")
+        apex = float(tips[0].apex)
+    (point, velocity, current, species), charge, mass = _plane_ions(model, x)
+    centre = np.array([apex, 0.0, 0.0])[:, None]
+    # the distance s along v to the sphere: |p - c + s v| = D, the far root
+    relative = point - centre
+    a = np.sum(velocity**2, axis=0)
+    b = np.sum(relative * velocity, axis=0)
+    c = np.sum(relative**2, axis=0) - distance**2
+    if np.any(c > 0.0):
+        raise ValueError("the sphere must lie beyond the plane's crossings")
+    s = (-b + np.sqrt(b**2 - a * c)) / a
+    on_sphere = relative + s * velocity
+    theta = np.degrees(np.arctan2(np.hypot(on_sphere[1], on_sphere[2]), on_sphere[0]))
+    edges = np.linspace(0.0, 90.0, bins + 1)
+    solid = (
+        2.0 * np.pi * (np.cos(np.radians(edges[:-1])) - np.cos(np.radians(edges[1:])))
+    )
+    names = list(model.species_names)
+    per_sr = np.array(
+        [
+            np.histogram(theta[species == k], edges, weights=current[species == k])[0]
+            / solid
+            for k in range(len(names))
+        ]
+    ).reshape(len(names), bins)
+    return xr.DataArray(
+        per_sr,
+        coords={
+            "species": names,
+            "angle": (
+                "angle",
+                0.5 * (edges[1:] + edges[:-1]),
+                {"units": "deg", "long_name": "polar angle"},
+            ),
+        },
+        dims=("species", "angle"),
+        attrs={"units": "A/sr", "long_name": "current per solid angle"},
+    )

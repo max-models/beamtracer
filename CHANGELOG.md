@@ -40,6 +40,11 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   specific impulse, the efficiencies, the electrode currents, the lost current and the
   angular distributions at a plane. The example "Single emitter" traces an EMI-BF4 emitter.
 - `TraceResult.current`, every trajectory's current, and `BeamOptics.species_charge`.
+- Synthetic diagnostics of an emitter's beam in `beamtracer.electrospray`:
+  `retarding_potential` (an analyser's current against its potential, of the normal or the
+  full energy), `time_of_flight` (a gated beam at a detector beyond the plane) and
+  `faraday_cup` (the current per solid angle on a sphere about the apex), each an
+  `xarray.DataArray` by species; in the example "Single emitter".
 - `BeamOptics` runs without beams: the vacuum field of the electrodes.
 - `BeamOptics.surface_fields` takes every surface node from the finest box it is in, so
   refining around a sharp electrode resolves its field (it read the base mesh only).
