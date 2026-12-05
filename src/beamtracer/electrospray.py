@@ -15,6 +15,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+import cunumpy as xp
 import numpy as np
 from methodcard import method
 from plasmacoll.units import convert_units, dataclass_to_dict, unit_field
@@ -1031,9 +1032,9 @@ def secondary_electrons(
     )
     shape = config.objects[electrode].build()
     crossing = shape.crossings(point - 2.0 * spacing * back, point)
-    found = np.asarray(crossing.hit, dtype=bool)
-    surface = np.where(found, np.asarray(crossing.point), point)
-    normal = np.where(found, np.asarray(crossing.normal), -back)
+    found = xp.to_numpy(crossing.hit).astype(bool)
+    surface = np.where(found, xp.to_numpy(crossing.point), point)
+    normal = np.where(found, xp.to_numpy(crossing.normal), -back)
     normal /= np.linalg.norm(normal, axis=0)
     start = surface + 0.01 * spacing * normal
 
