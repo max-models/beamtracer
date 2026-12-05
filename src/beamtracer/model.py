@@ -59,7 +59,7 @@ from beamtracer.solver import (
 )
 from beamtracer.solver.adaptive import AdaptiveRefinement
 from beamtracer.solver.mesh3d import FACES_3D, Electrode3D, IonOpticsMesh3D
-from beamtracer.solver.refinement import Refinement
+from beamtracer.solver.refinement import PatchedElectricField, Refinement
 from beamtracer.solver.tracer3d import BeamTracer3D, beam_on_surface
 
 _FACES = {
@@ -440,7 +440,8 @@ class BeamOptics:
                 )
             parts.append(particles)
         if not parts:
-            raise ValueError("BeamOptics needs at least one beam")
+            # no beams: the vacuum field of the electrodes
+            parts.append(BeamParticles.empty())
         particles = BeamParticles.concatenate(parts)
         size = 1 if self.comm is None else self.comm.Get_size()
         if size > 1:
@@ -588,21 +589,64 @@ class BeamOptics:
         """
         return self.state.electric(x, y, *z)  # pyright: ignore[reportCallIssue]
 
+    def _inside_box(self, patch: Any, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        """Whether the nodes are inside a refined box.
+
+        Off its edges, but on the faces of the domain it shares.
+        """
+        grid = self.config.grid
+        tol = 1.0e-6 * float(patch.mesh.h)
+        inside = np.ones(np.shape(x), dtype=bool)
+        x0, y0, x1, y1 = patch.bounds
+        for values, lo, hi, (dlo, dhi) in (
+            (x, x0, x1, (grid.lower_bound[0], grid.upper_bound[0])),
+            (y, y0, y1, (grid.lower_bound[1], grid.upper_bound[1])),
+        ):
+            low = lo - tol if abs(lo - dlo) < tol else lo + tol
+            high = hi + tol if abs(hi - dhi) < tol else hi - tol
+            inside &= (values > low) & (values < high)
+        return inside
+
     def surface_fields(self) -> dict[str, float]:
         """Return the largest ``|E|`` [V/m] on the surface of every electrode, by name (2D).
 
         From the solved potential at the free nodes next to each electrode (see
         `beamtracer.solver.surface_field`); for voltage holding, e.g. a limit of
-        some kV/mm. The field at a sharp corner is singular and grows as the mesh is
+        some kV/mm. With refinement boxes every node takes the finest patch it is in, so
+        refining around a sharp tip resolves its field. The field at a sharp corner is singular and grows as the mesh is
         refined: round the edges whose field matters.
         """
         if isinstance(self.mesh, IonOpticsMesh3D):
             raise NotImplementedError("surface_fields is not available in 3D yet")
-        magnitude, electrode = surface_field(self.mesh, self.state.electric)
+        electric = self.state.electric
+        if not isinstance(electric, PatchedElectricField):
+            pieces = [surface_field(self.mesh, electric)]
+        else:
+            # every patch's surface nodes inside it and not inside a finer patch:
+            # a box's edge nodes see the interpolated coarser potential beyond it
+            pieces = []
+            patches = electric.patches
+            for number, (patch, field) in enumerate(
+                zip(patches, electric.fields, strict=True)
+            ):
+                mesh = patch.mesh if patch.field_mesh is None else patch.field_mesh
+                magnitude, electrode = surface_field(mesh, field)
+                magnitude, electrode = magnitude[patch.inner], electrode[patch.inner]
+                x, y = patch.mesh.nodes()
+                keep = (
+                    np.ones(x.shape, dtype=bool)
+                    if number == 0
+                    else self._inside_box(patch, x, y)
+                )
+                for finer in patches[number + 1 :]:
+                    keep &= ~self._inside_box(finer, x, y)
+                electrode[~keep] = -1
+                pieces.append((magnitude, electrode))
         fields = {}
         for number, name in enumerate(self.config.objects):
-            mine = electrode == number
-            fields[name] = float(np.max(magnitude[mine])) if mine.any() else 0.0
+            values = [m[e == number] for m, e in pieces]
+            largest = [float(np.max(v)) for v in values if v.size]
+            fields[name] = max(largest, default=0.0)
         return fields
 
     def _field(self, name: str, data: np.ndarray) -> Field:
