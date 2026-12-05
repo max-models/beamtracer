@@ -15,6 +15,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+import cunumpy as xp
 import numpy as np
 from methodcard import method
 from plasmacoll.units import convert_units, dataclass_to_dict, unit_field
@@ -879,4 +880,262 @@ def faraday_cup(
         },
         dims=("species", "angle"),
         attrs={"units": "A/sr", "long_name": "current per solid angle"},
+    )
+
+
+def _ends(model: Any) -> Any:
+    """The `TraceResult` of the model's converged beam, with where each trajectory ends.
+
+    The compiled tracer keeps no ends: the beam is then traced again with NumPy in the
+    converged field.
+    """
+    import copy
+
+    trace = model.state.trace
+    if trace.end is not None:
+        return trace
+    tracer = copy.copy(model.tracer)
+    tracer.compiled = False
+    tracer.reduce = None
+    particles, _ = model._particles(update=False)
+    result = tracer.trace(particles)
+    if model._parallel:
+        for name in ("status", "electrode", "current", "species"):
+            setattr(
+                result,
+                name,
+                np.concatenate(model.comm.allgather(getattr(result, name))),
+            )
+        for name in ("end", "end_velocity"):
+            setattr(
+                result,
+                name,
+                np.concatenate(model.comm.allgather(getattr(result, name)), axis=1),
+            )
+    result.neutrals = trace.neutrals
+    return result
+
+
+def _in_plane(model: Any, point: np.ndarray, velocity: np.ndarray) -> tuple:
+    """Cartesian points and velocities ``(3, N)`` in the mesh's plane: ``(x, y)`` or ``(x, r)``."""
+    mesh = model.mesh
+    if mesh.cylindrical:
+        r = np.hypot(point[1], point[2])
+        cy = np.where(r > 0.0, point[1] / np.where(r > 0.0, r, 1.0), 1.0)
+        cz = np.where(r > 0.0, point[2] / np.where(r > 0.0, r, 1.0), 0.0)
+        return np.stack([point[0], r]), np.stack(
+            [velocity[0], velocity[1] * cy + velocity[2] * cz]
+        )
+    if mesh.symmetry_plane:
+        y0 = mesh.origin[1]
+        side = np.where(point[1] < y0, -1.0, 1.0)
+        return np.stack([point[0], y0 + np.abs(point[1] - y0)]), np.stack(
+            [velocity[0], side * velocity[1]]
+        )
+    return point[:2].copy(), velocity[:2].copy()
+
+
+@method(
+    equations={
+        "electrons": r"\dot N_e = \gamma_i \sum_\mathrm{ions} \frac{I_i}{|q_i|} + \gamma_n \sum_\mathrm{neutrals} \dot N_n",
+        "lambert": r"\sin^2\vartheta_k = \frac{k + 1/2}{n_\vartheta}, \qquad \varphi_l = 2 \pi \frac{l + 1/2}{n_\varphi}, \qquad |\mathbf v| = \sqrt{2 e W / m_e}",
+        "emitter": r"I_\mathrm{emitter} = I_\mathrm{emitted} + I_{e \to \mathrm{tip}} + I_{e \to \mathrm{substrate}}",
+        "electrode": r"I_\mathrm{electrode} = I_{i \to \mathrm{electrode}} + e \dot N_e - I_{e \to \mathrm{electrode}}",
+    },
+    assumptions=(
+        r"every ion (and, with $\gamma_n > 0$, every neutral fragment) striking the electrode frees $\gamma$ electrons at the point where its path crosses the surface; $\gamma$ a constant, whatever the energy, angle and species",
+        r"the electrons leave with one energy $W$ in a cosine (Lambert) distribution about the surface normal, sampled at $n_\vartheta \times n_\varphi$ fixed directions of equal weight, and fly in the converged field of the beam",
+        r"the electrons' own space charge is left out (their current is small beside the beam's), and so is sputtering",
+        r"an electron reaching the tip or its substrate (the face $x = x_\mathrm{min}$, at the tip's potential) adds to the current the emitter's supply delivers; the electrons leaving the struck electrode and not coming back add to its current",
+    ),
+    references=(
+        "Klosterman, Rovey and Levin, J. Appl. Phys. 131, 243302 (2022): 0 to 0.55 electrons per EMI-BF4 cation",
+    ),
+    components=("beamtracer.solver.tracer.BeamTracer",),
+)
+def secondary_electrons(
+    model: Any,
+    electron_yield: float = 0.3,
+    *,
+    electrode: str = "extractor",
+    neutral_yield: float = 0.0,
+    energy: float = 2.0,
+    polar: int = 3,
+    azimuth: int = 4,
+) -> Any:
+    """Return where the secondary electrons of an emitter's struck electrode go.
+
+    ``model`` is a solved `BeamOptics` with an ``"emitter_tip"`` electrode. Every ion
+    reaching ``electrode`` frees ``electron_yield`` electrons (every neutral fragment
+    ``neutral_yield``) of ``energy`` [eV], launched from the surface in ``polar`` by
+    ``azimuth`` directions and traced in the converged field. An `xarray.Dataset`:
+    ``electron_current`` [A] by destination (each electrode, ``substrate``: the face
+    behind the tip, as in `emitter_and_extractor`, ``transmitted``, ``wall`` and
+    ``trapped``), the ion current and neutral rate on the electrode, the electron
+    current it emits, and the currents the emitter's and the electrode's supplies see:
+    the electrons reaching the tip or its substrate add to the emitter's.
+    """
+    import copy
+
+    import xarray as xr
+
+    from beamtracer.solver.tracer import (
+        BACKWARD,
+        ELECTRODE,
+        MAX_STEPS,
+        TRANSMITTED,
+        WALL,
+        BeamParticles,
+    )
+
+    config = model.config
+    electrodes = list(config.objects)
+    if electrode not in electrodes:
+        raise ValueError(f"no electrode {electrode!r}; the model has {electrodes}")
+    tips = [name for name, o in config.objects.items() if o.type == "emitter_tip"]
+    if not tips:
+        raise ValueError("the model has no 'emitter_tip' electrode")
+    if electron_yield < 0.0 or neutral_yield < 0.0:
+        raise ValueError("the yields must not be negative")
+    k = electrodes.index(electrode)
+    trace = _ends(model)
+
+    # the impacts: points, velocities and particles per second
+    hit = (trace.status == ELECTRODE) & (trace.electrode == k)
+    ion_charge = np.abs(model.species_charge[trace.species[hit]]) * constants.e
+    ion_current = np.abs(trace.current[hit])
+    points = [trace.end[:, hit]]
+    velocities = [trace.end_velocity[:, hit]]
+    electrons = [electron_yield * ion_current / ion_charge]
+    neutrals = trace.neutrals
+    neutral_rate = 0.0
+    if neutrals is not None:
+        landed = (neutrals.status == ELECTRODE) & (neutrals.electrode == k)
+        neutral_rate = float(np.sum(neutrals.rate[landed]))
+        if neutral_yield > 0.0:
+            points.append(neutrals.end[:, landed])
+            velocities.append(neutrals.velocity[:, landed])
+            electrons.append(neutral_yield * neutrals.rate[landed])
+    point, velocity = _in_plane(
+        model, np.concatenate(points, axis=1), np.concatenate(velocities, axis=1)
+    )
+    rate = np.concatenate(electrons)
+    keep = rate > 0.0
+    point, velocity, rate = point[:, keep], velocity[:, keep], rate[keep]
+
+    # where each path crossed the surface, and the normal out of the electrode
+    speed = np.linalg.norm(velocity, axis=0)
+    back = velocity / np.where(speed > 0.0, speed, 1.0)
+    spacing = np.broadcast_to(
+        model.tracer._spacing(np.vstack([point, np.zeros(point.shape[1])])),
+        rate.shape,
+    )
+    shape = config.objects[electrode].build()
+    crossing = shape.crossings(point - 2.0 * spacing * back, point)
+    found = xp.to_numpy(crossing.hit).astype(bool)
+    surface = np.where(found, xp.to_numpy(crossing.point), point)
+    normal = np.where(found, xp.to_numpy(crossing.normal), -back)
+    normal /= np.linalg.norm(normal, axis=0)
+    start = surface + 0.01 * spacing * normal
+
+    # the electrons: a cosine law about the normal, in the plane (x, y) or (x, r) with
+    # z the third direction (the azimuthal one in cylindrical geometry)
+    sin_polar = np.sqrt((np.arange(polar) + 0.5) / polar)
+    phase = 2.0 * np.pi * (np.arange(azimuth) + 0.5) / azimuth
+    sin_t = np.repeat(sin_polar, azimuth)
+    cos_t = np.sqrt(1.0 - sin_t**2)
+    phi = np.tile(phase, polar)
+    n3 = np.vstack([normal, np.zeros(normal.shape[1])])
+    t1 = np.vstack([-normal[1], normal[0], np.zeros(normal.shape[1])])
+    t2 = np.zeros_like(n3)
+    t2[2] = 1.0
+    directions = (
+        cos_t[None, :, None] * n3[:, None, :]
+        + (sin_t * np.cos(phi))[None, :, None] * t1[:, None, :]
+        + (sin_t * np.sin(phi))[None, :, None] * t2[:, None, :]
+    )  # (3, directions, impacts)
+    count = polar * azimuth
+    m = directions.shape[2] * count
+    electron_speed = np.sqrt(2.0 * constants.e * energy / constants.m_e)
+    position = np.broadcast_to(
+        np.vstack([start, np.zeros(start.shape[1])])[:, None, :], directions.shape
+    )
+    particles = BeamParticles(
+        position=np.ascontiguousarray(position.reshape(3, m)),
+        velocity=np.ascontiguousarray(electron_speed * directions.reshape(3, m)),
+        charge=np.full(m, -constants.e),
+        mass=np.full(m, constants.m_e),
+        current=np.broadcast_to(
+            constants.e * rate[None, :] / count, (count, rate.size)
+        ).reshape(m),
+        species=np.full(m, len(model.species_names), dtype=np.int32),
+    )
+    tracer = copy.copy(model.tracer)
+    tracer.fragmentation = None
+    tracer.charge_changing = None
+    tracer.deposit_current = False
+    tracer.reduce = None
+    result = tracer.trace(particles)
+
+    destinations = [*electrodes, "substrate", "transmitted", "wall", "trapped"]
+    outcome = {TRANSMITTED: "transmitted", BACKWARD: "substrate", WALL: "wall"}
+    outcome[MAX_STEPS] = "trapped"
+    label = np.array(
+        [
+            electrodes[e] if s == ELECTRODE else outcome[int(s)]
+            for s, e in zip(result.status, result.electrode, strict=True)
+        ],
+        dtype=object,
+    )
+    electron_current = np.array(
+        [float(np.sum(particles.current[label == d])) for d in destinations]
+    )
+    emitted_electrons = float(constants.e * np.sum(rate))
+    emitted, _ = model._particles(update=False)
+    emitted_ions = float(np.sum(np.abs(emitted.current)))
+    to_tip = float(
+        sum(electron_current[electrodes.index(t)] for t in tips)
+        + electron_current[destinations.index("substrate")]
+    )
+    returned = float(electron_current[k])
+
+    def scalar(value, units, long_name):
+        return ((), value, {"units": units, "long_name": long_name})
+
+    data = {
+        "electron_current": (
+            ("destination",),
+            electron_current,
+            {"units": "A", "long_name": "secondary electron current"},
+        ),
+        "ion_current": scalar(
+            float(np.sum(ion_current)), "A", f"ion current to the {electrode}"
+        ),
+        "neutral_rate": scalar(
+            neutral_rate, "1/s", f"neutral fragments hitting the {electrode}"
+        ),
+        "emitted_electron_current": scalar(
+            emitted_electrons, "A", f"secondary electron current of the {electrode}"
+        ),
+        "emitted_current": scalar(emitted_ions, "A", "emitted ion current"),
+        "emitter_current": scalar(
+            emitted_ions + to_tip, "A", "current of the emitter's supply"
+        ),
+        "electrode_current": scalar(
+            float(np.sum(ion_current)) + emitted_electrons - returned,
+            "A",
+            f"current of the {electrode}'s supply",
+        ),
+    }
+    return xr.Dataset(
+        data,
+        coords={"destination": destinations},
+        attrs={
+            "electrode": electrode,
+            "electron_yield": float(electron_yield),
+            "neutral_yield": float(neutral_yield),
+            "energy": float(energy),
+            "impacts": int(rate.size),
+            "unresolved_impacts": int(np.sum(~found)),
+        },
     )

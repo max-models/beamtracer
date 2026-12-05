@@ -365,6 +365,11 @@ class TraceResult:
     current: np.ndarray | None = None
     #: Every trajectory's species at its end (with fragmentation, a product's).
     species: np.ndarray | None = None
+    #: Every trajectory's Cartesian position ``(3, N)`` [m] where it ends, the first point
+    #: of its step inside an electrode or beyond the mesh (the NumPy tracer only).
+    end: np.ndarray | None = None
+    #: Every trajectory's velocity ``(3, N)`` [m/s] at its end (the NumPy tracer only).
+    end_velocity: np.ndarray | None = None
 
 
 def _boris_problem() -> ConvergenceProblem:
@@ -902,6 +907,8 @@ class BeamTracer:
         index = np.arange(n)
         x = particles.position.astype(float).copy()
         v = self._state(particles.velocity)
+        end = x.copy()
+        end_velocity = self._velocity(v).copy()
         qm = particles.charge / particles.mass
         current = particles.current.astype(float)
         # the space charge carries the particles' sign: currents are magnitudes
@@ -1034,6 +1041,10 @@ class BeamTracer:
                         [electrode, np.full(extra.size, -1, np.int32)]
                     )
                     species = np.concatenate([species, species[extra]])
+                    end = np.concatenate([end, end[:, extra]], axis=1)
+                    end_velocity = np.concatenate(
+                        [end_velocity, end_velocity[:, extra]], axis=1
+                    )
                     qm = np.concatenate([qm, qm[extra]])
                     mass = np.concatenate([mass, mass[extra]])
                     current = np.concatenate([current, current[extra]])
@@ -1101,6 +1112,8 @@ class BeamTracer:
             if finished.any():
                 status[index[finished]] = done[finished]
                 electrode[index[finished]] = hit[finished]
+                end[:, index[finished]] = x_new[:, finished]
+                end_velocity[:, index[finished]] = self._velocity(v_new[:, finished])
                 keep = ~finished
                 index, x_new, v_new = index[keep], x_new[:, keep], v_new[:, keep]
                 if fractions_new is not None:
@@ -1111,6 +1124,9 @@ class BeamTracer:
             x, v = x_new, v_new
             if fractions is not None:
                 fractions = fractions_new
+        # the trajectories still flying after max_steps end where they are
+        end[:, index] = x
+        end_velocity[:, index] = self._velocity(v)
 
         neutrals = None
         if fragmentation is not None:
@@ -1132,6 +1148,8 @@ class BeamTracer:
             neutrals=neutrals,
             current=current,
             species=species,
+            end=end,
+            end_velocity=end_velocity,
         )
 
     def _inv_c2(self) -> float:

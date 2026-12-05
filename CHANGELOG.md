@@ -64,6 +64,14 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (the 95% half-angle) and `impingement` (the share of the emitted mass on the extractor)
   and the constraints `impingement`, `divergence` and `thrust`; in the example "Emitter
   design".
+- Secondary electrons of an emitter's extractor: `beamtracer.electrospray.secondary_electrons`
+  frees a yield of electrons per ion (and per neutral fragment) where each struck the
+  surface, launches them in a cosine law about the normal and traces them in the converged
+  field: the electron current by destination and the currents the emitter's and the
+  extractor's supplies see. The NumPy tracer keeps where every trajectory ends
+  (`TraceResult.end`, `end_velocity`); after a compiled trace the beam is traced again for
+  them. The example "Single emitter" shows the emitter current over-read by the electrons
+  falling back to the tip.
 - The workers of the design searches share the CPUs: each one's thread pools (OpenMP of the
   compiled kernels, BLAS) get its share (`threadpoolctl`, a new dependency). Left at one
   thread per CPU in every worker they oversubscribed the machine, which slowed the NumPy
