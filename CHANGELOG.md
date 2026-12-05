@@ -53,6 +53,12 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (`BeamOptics.emission_current`, `BeamOptics.emission_history`). The example "Single
   emitter" fits the enhancement and shows the current, thrust and specific impulse against
   the voltage.
+- The planar slice of an emitter: `emitter_and_extractor(planar=True, misalignment=...)`, a
+  blade facing a slit on a grid across both sides of the axis, with the tip off the slit's
+  centre line, and `apex_emission(planar=True)`, emitting a current per unit length from both
+  flanks. `emitter_performance` adds `electrode_mass_flow`, the propellant (ions and
+  neutrals) each electrode takes, and `TraceResult.species` is every trajectory's species at
+  its end. The example "Single emitter" shows the extractor current against the offset.
 - `BeamOptics` runs without beams: the vacuum field of the electrodes.
 - `BeamOptics.surface_fields` takes every surface node from the finest box it is in, so
   refining around a sharp electrode resolves its field (it read the base mesh only).

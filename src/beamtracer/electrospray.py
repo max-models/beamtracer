@@ -308,6 +308,7 @@ class ApexEmissionParams:
         r"the emission is spread uniformly over the tip's surface where its normal lies within $\alpha_e < 90^\circ - \theta$ of the axis ($A(\alpha)$ the area of that part, $u$ the distance behind the apex, $\theta$ the tip's half-angle): rings of equal area, one trajectory each, normal to the surface",
         r"the Taylor cone at the apex is not resolved: the cap, the start energy $W_0$ and the offset $\delta$ off the surface are inputs, to be fitted to measured beams",
         r"species $s$ carries the share $f_s$ of the current $I$; every species starts on the same bands",
+        r"in a planar slice the area is the arc length along both flanks, and $I$ a current per unit length",
     ),
 )
 def apex_emission(
@@ -319,6 +320,7 @@ def apex_emission(
     energy: float = 1.0,
     offset: float | None = None,
     num_particles: int = 50,
+    planar: bool = False,
 ) -> list[ParticleBeam]:
     """Return the beams emitted from the apex of an ``"emitter_tip"`` electrode.
 
@@ -330,10 +332,14 @@ def apex_emission(
     carrying equal currents (see the method card). The tip's axis must
     be the axis of the cylindrical grid (``axis=0``, ``position=0``). One `ParticleBeam`
     per species, in the order given.
+
+    With ``planar`` the tip is the planar slice of a blade along ``x`` (``axis=0``, at
+    any ``position``) and ``current`` is per unit length [A/m]: the trajectories start
+    on both flanks, at points of equal arc length instead of rings of equal area.
     """
     if tip.type != "emitter_tip":
         raise ValueError(f"emission needs an 'emitter_tip' electrode, not {tip.type!r}")
-    if tip.axis != 0 or tip.position != 0.0:
+    if tip.axis != 0 or (tip.position != 0.0 and not planar):
         raise ValueError("the tip must lie on the axis (axis=0, position=0)")
     total = sum(s.fraction for s in species)
     if not species or abs(total - 1.0) > 1e-9:
@@ -359,26 +365,31 @@ def apex_emission(
         w = a / np.sqrt(1.0 - (tan_theta * np.tan(alpha)) ** 2)
         return w - a, tan_theta * np.sqrt(np.maximum(w**2 - a**2, 0.0))
 
-    # the area of the surface out to every normal angle, on a fine table
+    # the area (planar: the arc length) of the surface out to every normal angle, on a
+    # fine table
     table = np.linspace(0.0, np.radians(cap_angle), 4097)
     u, rho = surface(table)
+    weight = 1.0 if planar else np.pi * (rho[1:] + rho[:-1])
     area = np.concatenate(
-        [
-            [0.0],
-            np.cumsum(
-                np.pi * (rho[1:] + rho[:-1]) * np.hypot(np.diff(u), np.diff(rho))
-            ),
-        ]
+        [[0.0], np.cumsum(weight * np.hypot(np.diff(u), np.diff(rho)))]
     )
     k = np.arange(num_particles) + 0.5
-    alpha = np.interp(k / num_particles * area[-1], area, table)
+    if planar:
+        # both flanks: equal arc lengths from one edge of the cap to the other
+        share = 2.0 * k / num_particles - 1.0
+        side = np.sign(share)
+        alpha = np.interp(np.abs(share) * area[-1], area, table)
+    else:
+        side = np.ones(num_particles)
+        alpha = np.interp(k / num_particles * area[-1], area, table)
     u, rho = surface(alpha)
     normal = np.stack(
-        [direction * np.cos(alpha), np.sin(alpha), np.zeros(num_particles)], axis=1
+        [direction * np.cos(alpha), side * np.sin(alpha), np.zeros(num_particles)],
+        axis=1,
     )
     position = normal * offset
     position[:, 0] += tip.apex - direction * u
-    position[:, 1] += rho
+    position[:, 1] += float(tip.position or 0.0) + side * rho
     beams = []
     for s in species:
         speed = np.sqrt(2.0 * energy * constants.e / (s.mass * constants.atomic_mass))
@@ -409,6 +420,8 @@ def emitter_and_extractor(
     extractor_voltage: float = 0.0,
     cells: int = 40,
     levels: int = 5,
+    planar: bool = False,
+    misalignment: float = 0.0,
     **settings: Any,
 ) -> BeamOpticsConfig:
     """Return the beam tracer's configuration of an emitter tip and its extractor.
@@ -422,7 +435,13 @@ def emitter_and_extractor(
     the aperture radius) has no normal field. The grid has ``cells`` cells across the
     radius, ``levels`` nested boxes refine the apex (each twice as fine, half as large,
     the first half a gap wide). ``settings`` override fields of `BeamOpticsConfig`.
+
+    With ``planar`` the geometry is the planar slice through the axis instead (a blade
+    and a slit, on a grid across both sides of the axis), with the tip ``misalignment``
+    [m] off the slit's centre line: the 2D stand-in for a tip off the axis of its hole.
     """
+    if misalignment and not planar:
+        raise ValueError("a misaligned tip needs the planar slice (planar=True)")
     radius = 2.0 * aperture_radius if radius is None else float(radius)
     start = height + gap
     length = start + thickness + drift
@@ -431,10 +450,13 @@ def emitter_and_extractor(
     defaults: dict[str, Any] = {
         "grid": GridParams(
             ndim=2,
-            num_gridpoints=(round(length / spacing) + 1, cells + 1),
-            lower_bound=(0.0, 0.0),
+            num_gridpoints=(
+                round(length / spacing) + 1,
+                (2 * cells if planar else cells) + 1,
+            ),
+            lower_bound=(0.0, -radius if planar else 0.0),
             upper_bound=(round(length / spacing) * spacing, radius),
-            coordinates="cylindrical",
+            coordinates="cartesian" if planar else "cylindrical",
         ),
         "bcs_field": FieldBCs(
             x_lower=FieldBoundaryCondition.dirichlet(voltage),
@@ -448,7 +470,7 @@ def emitter_and_extractor(
                 "dirichlet",
                 voltage,
                 axis=0,
-                position=0.0,
+                position=float(misalignment),
                 base=0.0,
                 apex=height,
                 apex_radius=apex_radius,
@@ -472,8 +494,14 @@ def emitter_and_extractor(
         "refinement": [
             RefinementParams(
                 level,
-                (height - width / 2 ** (level - 1), 0.0),
-                (height + width / 2 ** (level - 1), width / 2 ** (level - 1)),
+                (
+                    height - width / 2 ** (level - 1),
+                    misalignment - width / 2 ** (level - 1) if planar else 0.0,
+                ),
+                (
+                    height + width / 2 ** (level - 1),
+                    misalignment + width / 2 ** (level - 1),
+                ),
             )
             for level in range(1, levels + 1)
         ],
@@ -519,7 +547,8 @@ def emitter_performance(model: Any, x: float, *, bins: int = 45) -> Any:
     method card), and the half-angle holding 95% of the ions' current through the plane
     [deg], and the ion current leaving the mesh through its sides or backward [A].
     ``electrode_current`` [A] is the ion current each electrode takes and
-    ``electrode_neutrals`` [1/s] the neutrals hitting it. ``current`` [A] is the ions'
+    ``electrode_neutrals`` [1/s] the neutrals hitting it and ``electrode_mass_flow``
+    [kg/s] the propellant of both (for the build-up on an extractor). ``current`` [A] is the ions'
     current through the plane by species and angle to the axis, ``neutral_rate``
     [1/s] the neutrals' by decay channel and angle, in ``bins`` bins from 0 to 90°.
     """
@@ -612,6 +641,21 @@ def emitter_performance(model: Any, x: float, *, bins: int = 45) -> Any:
             for k in range(len(electrodes))
         ]
     )
+    # the propellant each electrode takes: the ions' mass at their end, and the neutrals'
+    electrode_mass = np.zeros(len(electrodes))
+    if hit is not None and trace.species is not None:
+        ion_rate = np.abs(trace.current) / (
+            np.abs(model.species_charge[trace.species]) * constants.e
+        )
+        ion_mass = ion_rate * model.species_mass[trace.species]
+        np.add.at(electrode_mass, trace.electrode[hit], ion_mass[hit])
+    if neutrals is not None:
+        landed = neutrals.status == ELECTRODE
+        np.add.at(
+            electrode_mass,
+            neutrals.electrode[landed],
+            (neutrals.rate * neutrals.mass)[landed],
+        )
 
     lost = (
         0.0
@@ -661,6 +705,11 @@ def emitter_performance(model: Any, x: float, *, bins: int = 45) -> Any:
             ("electrode",),
             electrode_neutrals,
             {"units": "1/s", "long_name": "neutrals hitting the electrode"},
+        ),
+        "electrode_mass_flow": (
+            ("electrode",),
+            electrode_mass,
+            {"units": "kg/s", "long_name": "propellant hitting the electrode"},
         ),
         "current": (
             ("species", "angle"),

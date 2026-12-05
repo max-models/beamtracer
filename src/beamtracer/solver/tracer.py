@@ -363,6 +363,8 @@ class TraceResult:
     #: Every trajectory's current [A] at its end (with fragmentation, after the split
     #: into strata).
     current: np.ndarray | None = None
+    #: Every trajectory's species at its end (with fragmentation, a product's).
+    species: np.ndarray | None = None
 
 
 def _boris_problem() -> ConvergenceProblem:
@@ -1129,6 +1131,7 @@ class BeamTracer:
             current_density=axial_current,
             neutrals=neutrals,
             current=current,
+            species=species,
         )
 
     def _inv_c2(self) -> float:
@@ -1416,6 +1419,8 @@ class BeamTracer:
         if result.current is None:
             # the compiled tracer keeps the trajectories as they started
             result.current = np.asarray(particles.current, dtype=float).copy()
+        if result.species is None:
+            result.species = np.asarray(particles.species, dtype=np.int32).copy()
         charge = result.charge_density
         if isinstance(charge, list):
             layout = self._layout()
