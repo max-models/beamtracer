@@ -35,6 +35,7 @@ from beamtracer.config import (
     BeamSpecies,
     BeamSpecies3D,
     NegativeExtractionPlasma,
+    ParticleBeam,
 )
 from beamtracer.sections import ObjectParams
 from beamtracer.solver import (
@@ -97,6 +98,25 @@ def _electrode_3d(name: str, params: ObjectParams) -> Electrode3D:
             return np.asarray(obj.contains_points(points), dtype=bool)
 
     return Electrode3D(inside, float(params.bc_value), name)
+
+
+def _trajectories(beam: ParticleBeam, number: int) -> BeamParticles:
+    """Return the trajectories of a `ParticleBeam` as species ``number``."""
+    n = len(beam)
+    # the configuration lists one trajectory per row; the tracer wants the components
+    # first
+    return BeamParticles(
+        position=np.ascontiguousarray(
+            np.asarray(beam.position, dtype=float).reshape(n, 3).T
+        ),
+        velocity=np.ascontiguousarray(
+            np.asarray(beam.velocity, dtype=float).reshape(n, 3).T
+        ),
+        charge=np.full(n, beam.charge * constants.e),
+        mass=np.full(n, beam.mass * constants.atomic_mass),
+        current=np.asarray(beam.current, dtype=float),
+        species=np.full(n, number, dtype=np.int32),
+    )
 
 
 @method(
@@ -326,6 +346,30 @@ class BeamOptics:
         )
         #: The charge of every species [e].
         self.species_charge = np.array([float(beam.charge) for beam in config.beams])
+        emission = config.emission
+        if emission is not None:
+            # the emitted species after the beams
+            self.species_names += [s.name for s in emission.species]
+            self.species_mass = np.concatenate(
+                [
+                    self.species_mass,
+                    [s.mass * constants.atomic_mass for s in emission.species],
+                ]
+            )
+            self.species_charge = np.concatenate(
+                [self.species_charge, [float(s.charge) for s in emission.species]]
+            )
+        #: The current [A] emitted from the tip (with an emission law: of the last
+        #: iteration, mixed as the emission's ``relaxation`` says).
+        self.emission_current: float | None = (
+            None if emission is None else emission.current
+        )
+        #: Per iteration with an emission law: the apex field [V/m], the law's current
+        #: [A] there, the mixed current [A] emitted and the weight of the new value in
+        #: the mixing (halved whenever the current overshoots without settling).
+        self.emission_history: list[dict[str, float]] = []
+        self._emission_weight = 1.0 if emission is None else emission.relaxation
+        self._emission_residual: float | None = None
         fragmentation = (
             None
             if config.fragmentation is None
@@ -409,8 +453,114 @@ class BeamOptics:
         )
         self.tracer.stream = self.rank  # every rank its own analog charge changes
 
-    def _particles(self) -> tuple[BeamParticles, float]:
-        """Return this rank's share of the beams and the total ``sum J / v``."""
+    def _inside_box(self, patch: Any, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        """Whether the nodes are inside a refined box.
+
+        Off its edges, but on the faces of the domain it shares.
+        """
+        grid = self.config.grid
+        tol = 1.0e-6 * float(patch.mesh.h)
+        inside = np.ones(np.shape(x), dtype=bool)
+        x0, y0, x1, y1 = patch.bounds
+        for values, lo, hi, (dlo, dhi) in (
+            (x, x0, x1, (grid.lower_bound[0], grid.upper_bound[0])),
+            (y, y0, y1, (grid.lower_bound[1], grid.upper_bound[1])),
+        ):
+            low = lo - tol if abs(lo - dlo) < tol else lo + tol
+            high = hi + tol if abs(hi - dhi) < tol else hi - tol
+            inside &= (values > low) & (values < high)
+        return inside
+
+    def _surface_fields(self, electric: Any) -> dict[str, float]:
+        """Return the largest surface ``|E|`` [V/m] of every electrode in ``electric``."""
+        assert isinstance(self.mesh, IonOpticsMesh)
+        if not isinstance(electric, PatchedElectricField):
+            pieces = [surface_field(self.mesh, electric)]
+        else:
+            # every patch's surface nodes inside it and not inside a finer patch:
+            # a box's edge nodes see the interpolated coarser potential beyond it
+            pieces = []
+            patches = electric.patches
+            for number, (patch, field) in enumerate(
+                zip(patches, electric.fields, strict=True)
+            ):
+                mesh = patch.mesh if patch.field_mesh is None else patch.field_mesh
+                magnitude, electrode = surface_field(mesh, field)
+                magnitude, electrode = magnitude[patch.inner], electrode[patch.inner]
+                x, y = patch.mesh.nodes()
+                keep = (
+                    np.ones(x.shape, dtype=bool)
+                    if number == 0
+                    else self._inside_box(patch, x, y)
+                )
+                for finer in patches[number + 1 :]:
+                    keep &= ~self._inside_box(finer, x, y)
+                electrode[~keep] = -1
+                pieces.append((magnitude, electrode))
+        fields = {}
+        for number, name in enumerate(self.config.objects):
+            values = [m[e == number] for m, e in pieces]
+            largest = [float(np.max(v)) for v in values if v.size]
+            fields[name] = max(largest, default=0.0)
+        return fields
+
+    def _emitted(self, update: bool) -> list[ParticleBeam]:
+        """Return the beams of the emission, updating its current from the apex field."""
+        from beamtracer.electrospray import apex_emission
+
+        emission = self.config.emission
+        law = emission.law
+        if law is not None and (update or self.emission_current is None):
+            apex = self._surface_fields(self.tracer.electric)[emission.electrode]
+            new = float(law.current(apex))
+            old = self.emission_current
+            weight = self._emission_weight
+            if old is None or old <= 0.0 or new <= 0.0:
+                current = new
+                self._emission_residual = None
+            else:
+                # mixed in the logarithm: the current is exponential in the field
+                residual = float(np.log(new / old))
+                last = self._emission_residual
+                if (
+                    last is not None
+                    and residual * last < 0.0
+                    and abs(residual) > 0.5 * abs(last)
+                ):
+                    # it overshoots without settling: mix in less of the new value
+                    weight *= 0.5
+                self._emission_residual = residual
+                current = float(old * np.exp(weight * residual))
+            self._emission_weight = weight
+            self.emission_current = current
+            self.emission_history.append(
+                {
+                    "apex_field": apex,
+                    "law_current": new,
+                    "current": current,
+                    "weight": weight,
+                }
+            )
+        current = self.emission_current
+        assert current is not None
+        if current <= 0.0:
+            return []
+        return apex_emission(
+            self.config.objects[emission.electrode],
+            current,
+            emission.species,
+            cap_angle=emission.cap_angle,
+            energy=emission.energy,
+            offset=emission.offset,
+            num_particles=emission.num_particles,
+        )
+
+    def _particles(self, update: bool = True) -> tuple[BeamParticles, float]:
+        """Return this rank's share of the beams and the total ``sum J / v``.
+
+        With an emission law and ``update``, the emitted current follows the field the
+        tracer has now; otherwise it is the last one.
+        """
         parts = []
         j_over_v = 0.0
         cylindrical = self.mesh.cylindrical
@@ -448,22 +598,14 @@ class BeamOptics:
                 )
                 j_over_v += jv
             else:
-                n = len(beam)
-                # The configuration lists one trajectory per row; the tracer
-                # wants the components first.
-                particles = BeamParticles(
-                    position=np.ascontiguousarray(
-                        np.asarray(beam.position, dtype=float).reshape(n, 3).T
-                    ),
-                    velocity=np.ascontiguousarray(
-                        np.asarray(beam.velocity, dtype=float).reshape(n, 3).T
-                    ),
-                    charge=np.full(n, beam.charge * constants.e),
-                    mass=np.full(n, beam.mass * constants.atomic_mass),
-                    current=np.asarray(beam.current, dtype=float),
-                    species=np.full(n, number, dtype=np.int32),
-                )
+                particles = _trajectories(beam, number)
             parts.append(particles)
+        if self.config.emission is not None:
+            first = len(self.config.beams)
+            parts += [
+                _trajectories(beam, first + k)
+                for k, beam in enumerate(self._emitted(update))
+            ]
         if not parts:
             # no beams: the vacuum field of the electrodes
             parts.append(BeamParticles.empty())
@@ -620,24 +762,6 @@ class BeamOptics:
         """
         return self.state.electric(x, y, *z)  # pyright: ignore[reportCallIssue]
 
-    def _inside_box(self, patch: Any, x: np.ndarray, y: np.ndarray) -> np.ndarray:
-        """Whether the nodes are inside a refined box.
-
-        Off its edges, but on the faces of the domain it shares.
-        """
-        grid = self.config.grid
-        tol = 1.0e-6 * float(patch.mesh.h)
-        inside = np.ones(np.shape(x), dtype=bool)
-        x0, y0, x1, y1 = patch.bounds
-        for values, lo, hi, (dlo, dhi) in (
-            (x, x0, x1, (grid.lower_bound[0], grid.upper_bound[0])),
-            (y, y0, y1, (grid.lower_bound[1], grid.upper_bound[1])),
-        ):
-            low = lo - tol if abs(lo - dlo) < tol else lo + tol
-            high = hi + tol if abs(hi - dhi) < tol else hi - tol
-            inside &= (values > low) & (values < high)
-        return inside
-
     def surface_fields(self) -> dict[str, float]:
         """Return the largest ``|E|`` [V/m] on the surface of every electrode, by name (2D).
 
@@ -649,36 +773,7 @@ class BeamOptics:
         """
         if isinstance(self.mesh, IonOpticsMesh3D):
             raise NotImplementedError("surface_fields is not available in 3D yet")
-        electric = self.state.electric
-        if not isinstance(electric, PatchedElectricField):
-            pieces = [surface_field(self.mesh, electric)]
-        else:
-            # every patch's surface nodes inside it and not inside a finer patch:
-            # a box's edge nodes see the interpolated coarser potential beyond it
-            pieces = []
-            patches = electric.patches
-            for number, (patch, field) in enumerate(
-                zip(patches, electric.fields, strict=True)
-            ):
-                mesh = patch.mesh if patch.field_mesh is None else patch.field_mesh
-                magnitude, electrode = surface_field(mesh, field)
-                magnitude, electrode = magnitude[patch.inner], electrode[patch.inner]
-                x, y = patch.mesh.nodes()
-                keep = (
-                    np.ones(x.shape, dtype=bool)
-                    if number == 0
-                    else self._inside_box(patch, x, y)
-                )
-                for finer in patches[number + 1 :]:
-                    keep &= ~self._inside_box(finer, x, y)
-                electrode[~keep] = -1
-                pieces.append((magnitude, electrode))
-        fields = {}
-        for number, name in enumerate(self.config.objects):
-            values = [m[e == number] for m, e in pieces]
-            largest = [float(np.max(v)) for v in values if v.size]
-            fields[name] = max(largest, default=0.0)
-        return fields
+        return self._surface_fields(self.state.electric)
 
     def _field(self, name: str, data: np.ndarray) -> Field:
         key = (name, self._state is not None)

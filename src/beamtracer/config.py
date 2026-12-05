@@ -615,7 +615,9 @@ class BeamOpticsConfig:
     regions of ``x``. ``charge_changing`` lets the beam change charge state on
     uniform targets (a gas, a plasma), every trajectory carrying the fractions of its
     particles in each state; ``fragmentation`` lets beam ions decay in flight
-    (`FragmentationParams`), the neutrals flying straight. The Vlasov iteration runs ``iterations`` times or until the
+    (`FragmentationParams`), the neutrals flying straight; ``emission``
+    (`beamtracer.electrospray.ApexEmissionParams`) adds the beams of an emitter tip, of a
+    given current or of the current its apex field evaporates. The Vlasov iteration runs ``iterations`` times or until the
     largest potential change is below ``tolerance`` [V]; ``relaxation`` mixes the new
     charge density with the previous one. Each trajectory moves ``step_fraction`` of
     the step estimate ``min(h / |v|, sqrt(2 h / |a|))`` per Runge--Kutta step, for at most
@@ -668,6 +670,7 @@ class BeamOpticsConfig:
     compensation: list[SpaceChargeCompensation] = field(default_factory=list)
     charge_changing: ChargeChangingParams | None = None
     fragmentation: FragmentationParams | None = None
+    emission: Any = None
     iterations: int = 20
     tolerance: float = unit_field("V", 1.0e-3)
     relaxation: float = 1.0
@@ -713,6 +716,7 @@ class BeamOpticsConfig:
         unsupported = {
             "charge_changing": self.charge_changing,
             "fragmentation": self.fragmentation,
+            "emission": self.emission,
             "symmetry_plane": self.symmetry_plane,
         }
         given = sorted(name for name, value in unsupported.items() if value)
@@ -775,6 +779,16 @@ class BeamOpticsConfig:
             )
         self.charge_changing = coerce(ChargeChangingParams, self.charge_changing)
         self.fragmentation = coerce(FragmentationParams, self.fragmentation)
+        if self.emission is not None:
+            from beamtracer.electrospray import ApexEmissionParams
+
+            self.emission = coerce(ApexEmissionParams, self.emission)
+            tip = self.objects.get(self.emission.electrode)
+            if tip is None or tip.type != "emitter_tip":
+                raise ValueError(
+                    f"the emission needs an 'emitter_tip' electrode named "
+                    f"{self.emission.electrode!r} in objects"
+                )
         self.diagnostic_planes = list(self.diagnostic_planes)
         if (
             (self.solenoids or self.axial_field)
@@ -852,6 +866,7 @@ class BeamOpticsConfig:
         params["fragmentation"] = (
             None if self.fragmentation is None else self.fragmentation.to_dict()
         )
+        params["emission"] = None if self.emission is None else self.emission.to_dict()
         return plain_value(params)
 
     @classmethod

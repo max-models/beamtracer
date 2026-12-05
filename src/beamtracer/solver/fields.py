@@ -322,29 +322,49 @@ def solenoid_on_axis(
 
 
 def _node_component(
-    low: np.ndarray, high: np.ndarray, solid_low: np.ndarray, solid_high: np.ndarray
+    edges: np.ndarray,
+    solid_low: np.ndarray,
+    solid_high: np.ndarray,
+    distance_low: np.ndarray,
+    distance_high: np.ndarray,
 ) -> np.ndarray:
-    """Return a field component at the nodes from its edges below and above them.
+    """Return a field component at the nodes from its ``edges`` along axis 0.
 
     The edge to a solid neighbour is the field at the surface; with solid neighbours on
-    both sides the larger one counts, and without any the mean of the two edges.
+    both sides the larger one counts, and without any the mean of the two edges. When
+    the surface is less than half a cell from the node (``distance`` in cells), the
+    node's potential is no guide to the field: the field over the short edge and the
+    next one, and over the edge after, are extrapolated to the surface.
     """
+    low, high = edges[:-1], edges[1:]
+    pad = np.zeros_like(edges[:1])
+    after = np.concatenate([edges[2:], pad])  # the edge beyond the high one
+    before = np.concatenate([pad, edges[:-2]])  # the edge beyond the low one
     mean = 0.5 * (low + high)
     larger = np.where(np.abs(low) >= np.abs(high), low, high)
+
+    def near_surface(surface, beyond, far, d):
+        # the field over the cell and a bit to the surface, centred (1 + d)/2 off it,
+        # and over the next cell, centred (1 + d) + 1/2 off it
+        span = (d * surface + beyond) / (d + 1.0)
+        return np.where(d < 0.5, span + (span - far) * (1.0 + d) / (2.0 + d), surface)
+
+    from_low = near_surface(low, high, after, distance_low)
+    from_high = near_surface(high, low, before, distance_high)
     return np.where(
         solid_low & solid_high,
         larger,
-        np.where(solid_low, low, np.where(solid_high, high, mean)),
+        np.where(solid_low, from_low, np.where(solid_high, from_high, mean)),
     )
 
 
 @method(
     equations={
-        "component": r"E_{x,\text{node}} = \begin{cases} E \text{ on the edge to the electrode} & \text{a solid neighbour on one side} \\ \text{the larger in magnitude} & \text{solid neighbours on both sides} \\ \tfrac12 (E_{i-1/2} + E_{i+1/2}) & \text{none} \end{cases}",
+        "component": r"E_{x,\text{node}} = \begin{cases} E \text{ on the edge to the electrode} & \text{a solid neighbour on one side, } d \ge \tfrac12 \\ \bar E + (\bar E - E_{i+3/2}) \frac{1 + d}{2 + d}, \ \bar E = \frac{d\, E_{i-1/2} + E_{i+1/2}}{1 + d} & \text{a solid neighbour on one side, } d < \tfrac12 \\ \text{the larger in magnitude} & \text{solid neighbours on both sides} \\ \tfrac12 (E_{i-1/2} + E_{i+1/2}) & \text{none} \end{cases}",
         "magnitude": r"|E| = \sqrt{E_x^2 + E_y^2} \quad \text{at the near-solid nodes}",
     },
     assumptions=(
-        r"the edge to an electrode is taken over the bracketed distance to its surface, so it is the field at the surface",
+        r"the edge to an electrode is taken over the bracketed distance $d h$ to its surface, so it is the field at the surface; when $d < 1/2$ the field $\bar E$ over that edge and the next, $(\phi_\mathrm{surface} - \phi_{i+1}) / ((1 + d) h)$, and the one beyond are extrapolated linearly to the surface (shown for a surface below node $i$): the potential of a node almost on the surface carries a large relative error",
         r"at a sharp corner the field is singular and this value grows as the mesh is refined: round the electrode edges whose field matters",
     ),
     components=("beamtracer.solver.fields.StaggeredElectricField",),
@@ -367,8 +387,9 @@ def surface_field(mesh: IonOpticsMesh, field: Any) -> tuple[np.ndarray, np.ndarr
         for axis, step in ((0, -1), (0, 1), (1, -1), (1, 1))
     ]
     solid = [n >= 0 for n in neighbours]
-    ex = _node_component(field.fx[:-1], field.fx[1:], solid[0], solid[1])
-    ey = _node_component(field.fy[:, :-1], field.fy[:, 1:], solid[2], solid[3])
+    d = mesh.distance
+    ex = _node_component(field.fx, solid[0], solid[1], d[0], d[1])
+    ey = _node_component(field.fy.T, solid[2].T, solid[3].T, d[2].T, d[3].T).T
     near = mesh.near_solid
     magnitude = np.where(near, np.hypot(ex, ey), np.nan)
     electrode = np.full(mesh.shape, -1, dtype=np.int32)

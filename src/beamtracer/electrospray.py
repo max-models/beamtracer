@@ -11,13 +11,13 @@ ion beams of an emitter from the apex: a prescribed current shared by species
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 from methodcard import method
-from plasmacoll.units import convert_units, unit_field
+from plasmacoll.units import convert_units, dataclass_to_dict, unit_field
 from scipy import constants
 
 from beamtracer.config import BeamOpticsConfig, ParticleBeam, RefinementParams
@@ -193,6 +193,110 @@ class EmittedSpecies:
             raise ValueError(f"the fraction must be in [0, 1], got {self.fraction}")
         if not self.mass > 0.0 or self.charge == 0.0:
             raise ValueError("an emitted species needs a positive mass and a charge")
+
+
+@method(
+    equations={
+        "evaporation": r"j = e\, \frac{k T}{h} \frac{\varepsilon_0 E_c}{e} \exp\left(-\frac{\max(\Delta G - G(E_c), 0)}{k T}\right), \qquad G(E) = \sqrt{\frac{e^3 E}{4 \pi \varepsilon_0}}, \qquad E_c = \beta E_\mathrm{apex}",
+        "current": r"I = A\, j(\beta E_\mathrm{apex})",
+    },
+    assumptions=(
+        r"ion evaporation from the tip of the Taylor cone (Iribarne and Thomson): an activated process over the solvation energy $\Delta G$, lowered by the image-charge (Schottky) term $G(E)$",
+        r"beyond the field where $G(E_c) = \Delta G$ (about 2 V/nm for 1.7 eV) the barrier is gone and the rate is held at its value there, times the field",
+        r"the cone is not resolved: its field $E_c$ is the apex field of the tip times the enhancement $\beta$, its emitting area $A$; both are to be fitted to measured currents",
+    ),
+    references=(
+        "J. V. Iribarne and B. A. Thomson, J. Chem. Phys. 64, 2287 (1976)",
+        "M. Gamero-Castaño and J. Fernández de la Mora, J. Chem. Phys. 113, 815 (2000)",
+    ),
+)
+@dataclass(frozen=True)
+class FieldEvaporation:
+    """Ion evaporation from an unresolved Taylor cone at the apex of a tip.
+
+    ``solvation_energy`` [eV] (``Delta G``), the liquid's ``temperature`` [K], the
+    ``enhancement`` of the field from the tip's apex to the cone's tip and the cone's
+    emitting ``area`` [m^2] (see the method card). Each takes Quantities or strings too.
+    """
+
+    solvation_energy: float = unit_field("eV", 1.7)
+    temperature: float = unit_field("K", 300.0)
+    enhancement: float = 30.0
+    area: float = unit_field("m2", np.pi * (20e-9) ** 2)
+
+    def __post_init__(self) -> None:
+        """Convert the units and check the values."""
+        convert_units(self)
+        if not (
+            self.solvation_energy > 0.0
+            and self.temperature > 0.0
+            and self.enhancement > 0.0
+            and self.area > 0.0
+        ):
+            raise ValueError("the evaporation law's parameters must be positive")
+
+    def current_density(self, field: Any) -> np.ndarray:
+        """Return the evaporated current density [A/m^2] at the cone's ``field`` [V/m]."""
+        field = np.abs(np.asarray(field, dtype=float))
+        kt = constants.k * self.temperature / constants.e
+        lowering = np.sqrt(constants.e * field / (4.0 * np.pi * constants.epsilon_0))
+        return (
+            constants.k * self.temperature / constants.h
+            * constants.epsilon_0 * field
+            * np.exp(-np.maximum(self.solvation_energy - lowering, 0.0) / kt)
+        )  # fmt: skip
+
+    def current(self, apex_field: Any) -> np.ndarray:
+        """Return the emitted current [A] at the tip's ``apex_field`` [V/m]."""
+        return self.area * self.current_density(
+            self.enhancement * np.asarray(apex_field)
+        )
+
+
+@dataclass(frozen=True)
+class ApexEmissionParams:
+    """The beams emitted from an ``"emitter_tip"`` electrode, in a `BeamOpticsConfig`.
+
+    ``species`` (`EmittedSpecies`) share the emitted current: ``current`` [A], or, with
+    ``law`` (`FieldEvaporation`), the current of the apex field, updated every Vlasov
+    iteration from the field with the beam's space charge, mixed in its logarithm with
+    ``relaxation`` (the share of the new value, halved whenever the current overshoots
+    without settling; `BeamOptics.emission_history`). ``electrode`` names the tip in
+    ``objects``; ``cap_angle``, ``energy``, ``offset`` and ``num_particles`` are those of
+    `apex_emission`. Mappings are read too (a configuration file's form).
+    """
+
+    species: Sequence[Any]
+    current: float | None = unit_field("A", None)
+    law: Any = None
+    electrode: str = "tip"
+    cap_angle: float = 10.0
+    energy: float = unit_field("eV", 1.0)
+    offset: float | None = unit_field("m", None)
+    num_particles: int = 50
+    relaxation: float = 0.5
+
+    def __post_init__(self) -> None:
+        """Convert the units, read the species and the law, check the choice."""
+        convert_units(self)
+        species = tuple(
+            s if isinstance(s, EmittedSpecies) else EmittedSpecies(**s)
+            for s in self.species
+        )
+        object.__setattr__(self, "species", species)
+        if isinstance(self.law, Mapping):
+            object.__setattr__(self, "law", FieldEvaporation(**self.law))
+        if (self.current is None) == (self.law is None):
+            raise ValueError("give the emission a current or a law, one of them")
+        if not 0.0 < self.relaxation <= 1.0:
+            raise ValueError(f"relaxation must be in (0, 1], got {self.relaxation}")
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the configuration-file form."""
+        params = dataclass_to_dict(self)
+        params["species"] = [dataclass_to_dict(s) for s in self.species]
+        params["law"] = None if self.law is None else dataclass_to_dict(self.law)
+        return params
 
 
 @method(
@@ -444,7 +548,7 @@ def emitter_performance(model: Any, x: float, *, bins: int = 45) -> Any:
         velocity = neutrals.velocity[:, crossing]
         neutral_thrust = float(np.sum(flux * velocity[0]))
         neutral_momentum = float(np.sum(flux * np.linalg.norm(velocity, axis=0)))
-    particles, _ = model._particles()
+    particles, _ = model._particles(update=False)
     emitted_rate = np.abs(particles.current) / np.abs(particles.charge)
     mass_flow = float(np.sum(emitted_rate * particles.mass))
     emitted = float(np.sum(np.abs(particles.current)))
