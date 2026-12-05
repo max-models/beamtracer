@@ -29,6 +29,7 @@ from beamtracer.kernels.deposit_trajectories_2d import kernel as deposit_traject
 from beamtracer.kernels.trace_trajectories_2d import kernel as trace_trajectories_2d
 from beamtracer.solver.charge_changing import ChargeChanging, ChargeTallies
 from beamtracer.solver.fields import StaggeredElectricField
+from beamtracer.solver.fragmentation import Fragmentation, NeutralFragments, fly
 from beamtracer.solver.mesh import IonOpticsMesh
 from beamtracer.solver.refinement import Layout, PatchedElectricField
 
@@ -357,6 +358,11 @@ class TraceResult:
     #: With ``deposit_current``: the current density [A/m^2] on the base mesh's nodes,
     #: the axial component ``(nx, ny)`` in 2D, ``(3, nx, ny, nz)`` in 3D.
     current_density: np.ndarray | None = None
+    #: With fragmentation: the neutral fragments, flown to where they end.
+    neutrals: NeutralFragments | None = None
+    #: Every trajectory's current [A] at its end (with fragmentation, after the split
+    #: into strata).
+    current: np.ndarray | None = None
 
 
 def _boris_problem() -> ConvergenceProblem:
@@ -436,6 +442,7 @@ class BeamTracer:
         planes: Sequence[float] = (),
         save_trajectories: int = 0,
         charge_changing: ChargeChanging | None = None,
+        fragmentation: Fragmentation | None = None,
         compiled: bool | None = None,
         integrator: str = "rk4",
         relativistic: bool = False,
@@ -445,7 +452,8 @@ class BeamTracer:
 
         ``charge_changing`` lets every trajectory carry charge-state fractions that
         change on the targets it crosses, or one state that changes at sampled
-        events (see `beamtracer.solver.charge_changing`). ``compiled`` chooses the
+        events (see `beamtracer.solver.charge_changing`). ``fragmentation`` lets beam
+        ions decay in flight (`beamtracer.solver.fragmentation`). ``compiled`` chooses the
         compiled tracer (`compiled_available`) or the NumPy one; ``None`` takes the
         compiled one where it applies. ``integrator`` is ``"rk4"`` (`_rk4`, four field
         evaluations a step) or ``"boris"`` (`_boris`, one).
@@ -482,6 +490,9 @@ class BeamTracer:
         self.planes = tuple(float(p) for p in planes)
         self.save_trajectories = int(save_trajectories)
         self.charge_changing = charge_changing
+        if fragmentation is not None and charge_changing is not None:
+            raise ValueError("fragmentation and charge changes do not combine yet")
+        self.fragmentation = fragmentation
         #: The compiled tracer (True), the NumPy one (False) or the compiled one where
         #: it applies (None).
         self.compiled = compiled
@@ -865,6 +876,20 @@ class BeamTracer:
         mesh = self.mesh
         x0, y0 = mesh.origin
         x1, y1 = mesh.upper
+        fragmentation = self.fragmentation
+        stratum = np.zeros(0, dtype=np.int64)
+        if fragmentation is not None:
+            source, split, stratum = fragmentation.stratify(
+                particles.species, particles.current
+            )
+            particles = BeamParticles(
+                particles.position[:, source],
+                particles.velocity[:, source],
+                particles.charge[source],
+                particles.mass[source],
+                split,
+                particles.species[source],
+            )
         n = len(particles)
         charge = self._new_charge()
         axial_current = np.zeros(mesh.shape) if self.deposit_current else None
@@ -903,7 +928,17 @@ class BeamTracer:
                 state = changing.initial_states(particles.charge)
                 depth = rng.exponential(size=n)
                 generation = np.zeros(n, dtype=np.int64)
-        species = particles.species
+        species = particles.species.copy()
+        # used only with fragmentation: the depth left to every trajectory's next decay,
+        # its decays so far and the neutrals born
+        particle_charge = particles.charge
+        generation_f = np.zeros(n, dtype=np.int64)
+        depth_f = (
+            np.zeros(0)
+            if fragmentation is None
+            else fragmentation.depths(stratum, generation_f)
+        )
+        neutral_parts: list[NeutralFragments] = []
         saved_ids = np.arange(0, n, save_every) if save_every else np.zeros(0, int)
         saved = {int(k): [self._project(x[:, k : k + 1])[:, 0]] for k in saved_ids}
 
@@ -1013,6 +1048,29 @@ class BeamTracer:
                 state, depth, generation = events.state, events.depth, events.generation
                 fractions_new = changing.one_hot(state)
 
+            if fragmentation is not None:
+                # the field strength at the step's start
+                strength = np.linalg.norm(a, axis=0) / np.abs(qm[index])
+                depth_f[index] -= fragmentation.rates(species[index], strength) * dt
+                decayed = np.flatnonzero(depth_f[index] <= 0.0)
+                if decayed.size:
+                    ids = index[decayed]
+                    channel = fragmentation.channel_of[species[ids]]
+                    neutral_parts.append(
+                        NeutralFragments(
+                            position=x_new[:, decayed].copy(),
+                            velocity=velocity_new[:, decayed].copy(),
+                            rate=np.abs(current[ids]) / np.abs(particle_charge[ids]),
+                            mass=fragmentation.neutral_mass[channel],
+                            channel=channel.astype(np.int32),
+                            species=species[ids].astype(np.int32),
+                        )
+                    )
+                    species[ids] = fragmentation.product[channel]
+                    qm[ids] = particle_charge[ids] / fragmentation.ion_mass[channel]
+                    generation_f[ids] += 1
+                    depth_f[ids] = fragmentation.depths(stratum[ids], generation_f[ids])
+
             # Finished trajectories.
             px, py = self._project(x_new)
             done = np.full(index.size, -1, dtype=np.int8)
@@ -1052,6 +1110,12 @@ class BeamTracer:
             if fractions is not None:
                 fractions = fractions_new
 
+        neutrals = None
+        if fragmentation is not None:
+            neutrals = NeutralFragments.concatenate(
+                [NeutralFragments(), *neutral_parts]
+            )
+            fly(neutrals, mesh, self._project, 0.25 * float(mesh.h))
         return TraceResult(
             charge_density=charge,
             status=status,
@@ -1063,6 +1127,8 @@ class BeamTracer:
             fractions=final_fractions,
             tallies=tallies,
             current_density=axial_current,
+            neutrals=neutrals,
+            current=current,
         )
 
     def _inv_c2(self) -> float:
@@ -1093,6 +1159,8 @@ class BeamTracer:
             reasons.append("it has no imposed electric field")
         if self.charge_changing is not None:
             reasons.append("it has no charge changes")
+        if self.fragmentation is not None:
+            reasons.append("it has no fragmentation")
         if not self.compiled_available():
             reasons.append("the Pyccel kernel is not available")
         if reasons and self.compiled:
@@ -1345,6 +1413,9 @@ class BeamTracer:
             result = self._trace_compiled(particles)
         else:
             result = self._trace_numpy(particles, self.save_trajectories)
+        if result.current is None:
+            # the compiled tracer keeps the trajectories as they started
+            result.current = np.asarray(particles.current, dtype=float).copy()
         charge = result.charge_density
         if isinstance(charge, list):
             layout = self._layout()

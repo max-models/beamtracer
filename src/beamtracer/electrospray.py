@@ -289,3 +289,290 @@ def apex_emission(
             )
         )
     return beams
+
+
+def emitter_and_extractor(
+    apex_radius: float,
+    half_angle: float,
+    gap: float,
+    voltage: float,
+    *,
+    height: float = 150e-6,
+    aperture_radius: float = 250e-6,
+    thickness: float = 100e-6,
+    drift: float = 300e-6,
+    radius: float | None = None,
+    extractor_voltage: float = 0.0,
+    cells: int = 40,
+    levels: int = 5,
+    **settings: Any,
+) -> BeamOpticsConfig:
+    """Return the beam tracer's configuration of an emitter tip and its extractor.
+
+    The tip (`ObjectParams` ``"emitter_tip"``, ``apex_radius`` [m], ``half_angle``
+    [deg]) stands on its substrate, the face ``x = 0`` at ``voltage`` [V], with its apex
+    at ``x = height``. The extractor, a plate ``thickness`` thick with a round hole of
+    ``aperture_radius`` [m], starts ``gap`` [m] downstream of the apex at
+    ``extractor_voltage``; the beam drifts ``drift`` [m] beyond it to the grounded face
+    ``x_upper``. The outer face at ``radius`` (default the plate's outer edge, twice
+    the aperture radius) has no normal field. The grid has ``cells`` cells across the
+    radius, ``levels`` nested boxes refine the apex (each twice as fine, half as large,
+    the first half a gap wide). ``settings`` override fields of `BeamOpticsConfig`.
+    """
+    radius = 2.0 * aperture_radius if radius is None else float(radius)
+    start = height + gap
+    length = start + thickness + drift
+    spacing = radius / cells
+    width = 0.5 * gap
+    defaults: dict[str, Any] = {
+        "grid": GridParams(
+            ndim=2,
+            num_gridpoints=(round(length / spacing) + 1, cells + 1),
+            lower_bound=(0.0, 0.0),
+            upper_bound=(round(length / spacing) * spacing, radius),
+            coordinates="cylindrical",
+        ),
+        "bcs_field": FieldBCs(
+            x_lower=FieldBoundaryCondition.dirichlet(voltage),
+            x_upper=FieldBoundaryCondition.dirichlet(0.0),
+            y_lower=FieldBoundaryCondition.neumann(0.0),
+            y_upper=FieldBoundaryCondition.neumann(0.0),
+        ),
+        "objects": {
+            "tip": ObjectParams(
+                "emitter_tip",
+                "dirichlet",
+                voltage,
+                axis=0,
+                position=0.0,
+                base=0.0,
+                apex=height,
+                apex_radius=apex_radius,
+                half_angle=half_angle,
+            ),
+            "extractor": ObjectParams(
+                "aperture2d",
+                "dirichlet",
+                extractor_voltage,
+                axis=0,
+                position=0.0,
+                vertices=(
+                    (start, aperture_radius),
+                    (start, 2.0 * radius),
+                    (start + thickness, 2.0 * radius),
+                    (start + thickness, aperture_radius),
+                ),
+            ),
+        },
+        "beams": [],
+        "refinement": [
+            RefinementParams(
+                level,
+                (height - width / 2 ** (level - 1), 0.0),
+                (height + width / 2 ** (level - 1), width / 2 ** (level - 1)),
+            )
+            for level in range(1, levels + 1)
+        ],
+    }
+    return BeamOpticsConfig(**{**defaults, **settings})
+
+
+#: Standard gravity [m/s^2], for the specific impulse.
+STANDARD_GRAVITY = constants.g
+
+
+def _angles(point: np.ndarray, velocity: np.ndarray) -> np.ndarray:
+    """The angles [deg] of velocities ``(3, N)`` at points ``(3, N)`` to the ``x`` axis."""
+    radius = np.hypot(point[1], point[2])
+    radial = np.where(
+        radius > 0.0,
+        (point[1] * velocity[1] + point[2] * velocity[2])
+        / np.where(radius > 0.0, radius, 1.0),
+        np.hypot(velocity[1], velocity[2]),
+    )
+    return np.degrees(np.arctan2(np.abs(radial), velocity[0]))
+
+
+@method(
+    equations={
+        "thrust": r"F = \sum_i \dot N_i\, m_i\, v_{x,i}, \qquad \dot N_i = \frac{I_i}{|q_i|} \text{ (ions)}",
+        "impulse": r"I_\mathrm{sp} = \frac{F}{\dot m\, g_0}, \qquad \dot m = \sum_\mathrm{emitted} \frac{I_s\, m_s}{|q_s|}",
+        "efficiency": r"\eta = \frac{F^2}{2 \dot m P}, \qquad P = I |V|, \qquad \eta_\theta = \frac{F}{\sum_i \dot N_i\, m_i\, |\mathbf{v}_i|}, \qquad \eta_\mathrm{tr} = \frac{I_\mathrm{plane}}{I}",
+    },
+    assumptions=(
+        r"the sums run over the ions crossing the plane $x$ and the neutral fragments crossing it on their straight paths",
+        r"$\dot m$ is the emitted mass flow, $P$ the emitted current $I$ times the emitter's voltage $V$: the power of the beam, without the losses of the power supply",
+    ),
+)
+def emitter_performance(model: Any, x: float, *, bins: int = 45) -> Any:
+    """Return an emitter's performance at the plane ``x`` as an `xarray.Dataset`.
+
+    ``model`` is a `BeamOptics` that has run with ``x`` among its
+    ``diagnostic_planes`` and an ``"emitter_tip"`` electrode. Scalars: the thrust (and
+    its ions' and neutrals' shares) [N], the emitted mass flow [kg/s], the specific
+    impulse [s], the emitted current and the current through the plane [A], the beam
+    power [W], the efficiency, the angular efficiency and the transmission (see the
+    method card), and the half-angle holding 95% of the ions' current through the plane
+    [deg], and the ion current leaving the mesh through its sides or backward [A].
+    ``electrode_current`` [A] is the ion current each electrode takes and
+    ``electrode_neutrals`` [1/s] the neutrals hitting it. ``current`` [A] is the ions'
+    current through the plane by species and angle to the axis, ``neutral_rate``
+    [1/s] the neutrals' by decay channel and angle, in ``bins`` bins from 0 to 90°.
+    """
+    import xarray as xr
+
+    from beamtracer.solver.tracer import ELECTRODE, TRANSMITTED
+
+    config = model.config
+    tips = [o for o in config.objects.values() if o.type == "emitter_tip"]
+    if not tips:
+        raise ValueError("the model has no 'emitter_tip' electrode")
+    voltage = abs(float(tips[0].bc_value))
+    hits = model.plane(x)
+    trace = model.state.trace
+    charge = np.abs(model.species_charge[hits.species]) * constants.e
+    mass = model.species_mass[hits.species]
+    rate = hits.current / charge
+    ion_thrust = float(np.sum(rate * mass * hits.velocity[0]))
+    ion_momentum = float(np.sum(rate * mass * np.linalg.norm(hits.velocity, axis=0)))
+    neutral_thrust = neutral_momentum = 0.0
+    neutrals = trace.neutrals
+    channels = [] if config.fragmentation is None else config.fragmentation.channels
+    if neutrals is not None:
+        crossing, _ = neutrals.crossing(x)
+        flux = neutrals.rate[crossing] * neutrals.mass[crossing]
+        velocity = neutrals.velocity[:, crossing]
+        neutral_thrust = float(np.sum(flux * velocity[0]))
+        neutral_momentum = float(np.sum(flux * np.linalg.norm(velocity, axis=0)))
+    particles, _ = model._particles()
+    emitted_rate = np.abs(particles.current) / np.abs(particles.charge)
+    mass_flow = float(np.sum(emitted_rate * particles.mass))
+    emitted = float(np.sum(np.abs(particles.current)))
+    thrust = ion_thrust + neutral_thrust
+    power = emitted * voltage
+
+    edges = np.linspace(0.0, 90.0, bins + 1)
+    angle = 0.5 * (edges[1:] + edges[:-1])
+
+    def histogram(point, velocity, weights, groups, count):
+        theta = _angles(point, velocity)
+        return np.array(
+            [
+                np.histogram(theta[groups == k], edges, weights=weights[groups == k])[0]
+                for k in range(count)
+            ]
+        ).reshape(count, bins)
+
+    names = list(model.species_names)
+    current = histogram(
+        hits.point, hits.velocity, hits.current, hits.species, len(names)
+    )
+    theta = _angles(hits.point, hits.velocity)
+    order = np.argsort(theta)
+    cumulative = np.cumsum(hits.current[order]) / max(np.sum(hits.current), 1e-300)
+    half_angle = (
+        float(theta[order][np.searchsorted(cumulative, 0.95)]) if theta.size else np.nan
+    )
+    if neutrals is not None and len(channels):
+        crossing, point = neutrals.crossing(x)
+        neutral_rate = histogram(
+            point,
+            neutrals.velocity[:, crossing],
+            neutrals.rate[crossing],
+            neutrals.channel[crossing],
+            len(channels),
+        )
+    else:
+        neutral_rate = np.zeros((len(channels), bins))
+    electrodes = list(config.objects)
+    hit = (trace.status == ELECTRODE) if trace.current is not None else None
+    electrode_current = np.array(
+        [
+            0.0
+            if hit is None
+            else float(np.sum(np.abs(trace.current)[hit & (trace.electrode == k)]))
+            for k in range(len(electrodes))
+        ]
+    )
+    electrode_neutrals = np.array(
+        [
+            0.0
+            if neutrals is None
+            else float(
+                np.sum(
+                    neutrals.rate[
+                        (neutrals.status == ELECTRODE) & (neutrals.electrode == k)
+                    ]
+                )
+            )
+            for k in range(len(electrodes))
+        ]
+    )
+
+    lost = (
+        0.0
+        if trace.current is None
+        else float(
+            np.sum(
+                np.abs(trace.current)[
+                    (trace.status != ELECTRODE) & (trace.status != TRANSMITTED)
+                ]
+            )
+        )
+    )
+
+    def scalar(value, units, long_name):
+        return ((), value, {"units": units, "long_name": long_name})
+
+    data = {
+        "thrust": scalar(thrust, "N", "thrust"),
+        "ion_thrust": scalar(ion_thrust, "N", "thrust of the ions"),
+        "neutral_thrust": scalar(neutral_thrust, "N", "thrust of the neutrals"),
+        "mass_flow": scalar(mass_flow, "kg/s", "emitted mass flow"),
+        "specific_impulse": scalar(
+            thrust / (mass_flow * STANDARD_GRAVITY), "s", "specific impulse"
+        ),
+        "emitted_current": scalar(emitted, "A", "emitted current"),
+        "plane_current": scalar(
+            float(np.sum(hits.current)), "A", "ion current through the plane"
+        ),
+        "lost_current": scalar(
+            lost, "A", "ion current leaving the mesh sideways or backward"
+        ),
+        "power": scalar(power, "W", "beam power"),
+        "efficiency": scalar(thrust**2 / (2.0 * mass_flow * power), "", "efficiency"),
+        "angular_efficiency": scalar(
+            thrust / (ion_momentum + neutral_momentum), "", "angular efficiency"
+        ),
+        "transmission": scalar(
+            float(np.sum(hits.current)) / emitted, "", "transmission"
+        ),
+        "half_angle_95": scalar(half_angle, "deg", "half-angle of 95% of the current"),
+        "electrode_current": (
+            ("electrode",),
+            electrode_current,
+            {"units": "A", "long_name": "ion current to the electrode"},
+        ),
+        "electrode_neutrals": (
+            ("electrode",),
+            electrode_neutrals,
+            {"units": "1/s", "long_name": "neutrals hitting the electrode"},
+        ),
+        "current": (
+            ("species", "angle"),
+            current,
+            {"units": "A", "long_name": "ion current through the plane"},
+        ),
+        "neutral_rate": (
+            ("channel", "angle"),
+            neutral_rate,
+            {"units": "1/s", "long_name": "neutrals through the plane"},
+        ),
+    }
+    coords = {
+        "species": names,
+        "channel": [c.name for c in channels],
+        "electrode": electrodes,
+        "angle": ("angle", angle, {"units": "deg", "long_name": "angle to the axis"}),
+    }
+    return xr.Dataset(data, coords=coords, attrs={"plane": float(x)})

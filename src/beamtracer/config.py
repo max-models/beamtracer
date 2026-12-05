@@ -541,6 +541,46 @@ def plasma_to_dict(
     return params
 
 
+@dataclass(frozen=True)
+class FragmentationParams:
+    """Beam ions that decay in flight into a lighter ion and a neutral.
+
+    ``channels`` are `plasmacoll.Decay` (or their keyword arguments, as in a
+    configuration file), e.g. ``EMI_BF4.fragmentation(1, lifetime="1 us")``: a beam whose
+    name is a channel's ``parent`` decays by it, and so does a product ion that is
+    another channel's parent (a trimer's dimer). Every decaying trajectory is split into
+    ``strata`` copies that decay evenly over the decay-time distribution; see
+    `beamtracer.solver.fragmentation`.
+    """
+
+    channels: Sequence[Any]
+    strata: int = 16
+
+    def __post_init__(self) -> None:
+        """Read the channels."""
+        from plasmacoll import Decay
+
+        channels = tuple(
+            c if isinstance(c, Decay) else Decay(**c) for c in self.channels
+        )
+        object.__setattr__(self, "channels", channels)
+        if int(self.strata) != self.strata or self.strata < 1:
+            raise ValueError(f"strata must be a positive integer, got {self.strata}")
+
+    def build(self, species_names: Sequence[str]) -> Any:
+        """The `beamtracer.solver.fragmentation.Fragmentation` of the beams' names."""
+        from beamtracer.solver.fragmentation import Fragmentation
+
+        return Fragmentation(self.channels, species_names, int(self.strata))
+
+    def to_dict(self) -> ConfigDict:
+        """Return the configuration-file form."""
+        return {
+            "channels": [dataclass_to_dict(c) for c in self.channels],
+            "strata": int(self.strata),
+        }
+
+
 def coerce(cls: type, value: Any) -> Any:
     """Return ``value`` as ``cls`` (from a mapping), or ``None``."""
     if value is None or isinstance(value, cls):
@@ -574,7 +614,8 @@ class BeamOpticsConfig:
     map file (`FieldMapParams`, a path or its mapping), ``compensation`` reduces the beam's space charge in
     regions of ``x``. ``charge_changing`` lets the beam change charge state on
     uniform targets (a gas, a plasma), every trajectory carrying the fractions of its
-    particles in each state. The Vlasov iteration runs ``iterations`` times or until the
+    particles in each state; ``fragmentation`` lets beam ions decay in flight
+    (`FragmentationParams`), the neutrals flying straight. The Vlasov iteration runs ``iterations`` times or until the
     largest potential change is below ``tolerance`` [V]; ``relaxation`` mixes the new
     charge density with the previous one. Each trajectory moves ``step_fraction`` of
     the step estimate ``min(h / |v|, sqrt(2 h / |a|))`` per Runge--Kutta step, for at most
@@ -626,6 +667,7 @@ class BeamOpticsConfig:
     field_map: FieldMapParams | None = None
     compensation: list[SpaceChargeCompensation] = field(default_factory=list)
     charge_changing: ChargeChangingParams | None = None
+    fragmentation: FragmentationParams | None = None
     iterations: int = 20
     tolerance: float = unit_field("V", 1.0e-3)
     relaxation: float = 1.0
@@ -670,6 +712,7 @@ class BeamOpticsConfig:
             return
         unsupported = {
             "charge_changing": self.charge_changing,
+            "fragmentation": self.fragmentation,
             "symmetry_plane": self.symmetry_plane,
         }
         given = sorted(name for name, value in unsupported.items() if value)
@@ -731,6 +774,7 @@ class BeamOpticsConfig:
                 "x_spacing"
             )
         self.charge_changing = coerce(ChargeChangingParams, self.charge_changing)
+        self.fragmentation = coerce(FragmentationParams, self.fragmentation)
         self.diagnostic_planes = list(self.diagnostic_planes)
         if (
             (self.solenoids or self.axial_field)
@@ -804,6 +848,9 @@ class BeamOpticsConfig:
         )
         params["charge_changing"] = (
             None if self.charge_changing is None else self.charge_changing.to_dict()
+        )
+        params["fragmentation"] = (
+            None if self.fragmentation is None else self.fragmentation.to_dict()
         )
         return plain_value(params)
 

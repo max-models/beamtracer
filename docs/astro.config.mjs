@@ -27,6 +27,8 @@ export default defineDocs({
 			'beamtracer.solver.fields3d': '3D fields',
 			'beamtracer.solver.tracer3d': '3D trajectories',
 			'beamtracer.solver.charge_changing': 'Charge changes',
+			'beamtracer.electrospray': 'Emitters',
+			'beamtracer.solver.fragmentation': 'Fragmentation',
 			'beamtracer.neutralizer': 'Neutralizer',
 			'beamtracer.beamline': 'Beamline',
 			'beamtracer.optimization.design': 'Designs',
@@ -63,7 +65,6 @@ export default defineDocs({
 				{ label: 'Graded beam axis', slug: 'example-scripts/graded-beam-axis' },
 				{ label: 'Electrostatic quadrupole', slug: 'examples/quadrupole-3d' },
 				{ label: 'Relativistic electrons', slug: 'example-scripts/relativistic-electrons' },
-				{ label: 'Emitter field', slug: 'examples/emitter-field' },
 				{
 					label: 'Equations',
 					collapsed: true,
@@ -78,6 +79,21 @@ export default defineDocs({
 						{ label: '3D mesh', link: '/numerics/solver-mesh3d/' },
 						{ label: '3D fields', link: '/numerics/solver-fields3d/' },
 						{ label: '3D trajectories', link: '/numerics/solver-tracer3d/' },
+					],
+				},
+			],
+		},
+		{
+			label: 'Electrospray',
+			items: [
+				{ label: 'Emitter field', slug: 'examples/emitter-field' },
+				{ label: 'Single emitter', slug: 'examples/single-emitter' },
+				{
+					label: 'Equations',
+					collapsed: true,
+					items: [
+						{ label: 'Emitters', link: '/numerics/electrospray/' },
+						{ label: 'Fragmentation', link: '/numerics/solver-fragmentation/' },
 					],
 				},
 			],
