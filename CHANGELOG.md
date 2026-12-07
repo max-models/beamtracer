@@ -19,6 +19,14 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `beamtracer.apertures.BeamletLibrary`: beamlets traced once on a grid of local states
+  (in worker processes if asked) and interpolated between them: the moments (power,
+  centroid and covariance of `(y, y', z, z')`, mean speed, charge-state fractions)
+  multilinearly, the nearest point's markers mapped linearly onto them (or the corners'
+  markers mixed); stored as one dataset. `beamlet_moments` gives a beamlet's moments.
+- Two examples: "Beamlet library" (the coarse H⁻ beamlet over its current density, against
+  direct runs between the table points) and "Steering" (a displaced aperture against the
+  thin lens, uniform fields, the kicks added up).
 - `UniformField` and `BeamOpticsConfig.uniform_fields`: a uniform E and/or B in boxes of a
   3D grid on top of the solved field, each node and edge weighted by the share of its cell
   in the box so that the field's integral across the box is exact (also on refined boxes).

@@ -5,7 +5,9 @@ the grid changes over many aperture pitches, so each aperture sees a locally eve
 a few numbers (the extracted current density, the electron ratio, a voltage), its *state*.
 `SourceMap` gives every aperture of an `beamtracer.beamline.ApertureGrid` its state from
 fields over the grid; the beamlet an aperture emits is then a function of its state alone,
-the same for every aperture, which a library of traced beamlets tabulates.
+the same for every aperture, which `BeamletLibrary` tabulates: beamlets traced once on a
+grid of states (with `beamtracer.BeamOptics`, as markers at the exit of the accelerator)
+and interpolated between them.
 
 The fields are functions of ``(y, z)`` (m) or labelled arrays over ``y`` and ``z``
 (`xarray.DataArray`, interpolated linearly), or constants. `linear_profile`,
@@ -14,7 +16,9 @@ The fields are functions of ``(y, z)`` (m) or labelled arrays over ``y`` and ``z
 
 from __future__ import annotations
 
+import itertools
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -23,11 +27,14 @@ import xarray as xr
 from methodcard import method
 from plasmacoll.units import to_unit
 
-from beamtracer.beamline import ApertureGrid
+from beamtracer.beamline import ApertureGrid, Markers
+from beamtracer.optimization.pool import default_context
 
 __all__ = [
+    "BeamletLibrary",
     "Profile",
     "SourceMap",
+    "beamlet_moments",
     "gaussian_humps",
     "linear_profile",
     "parabolic_profile",
@@ -218,3 +225,304 @@ class SourceMap:
                 "z": ("aperture", z, {"units": "m"}),
             },
         )
+
+
+#: The phase-space coordinates a library interpolates: transverse positions (m) and slopes.
+PHASE = ("y", "y_slope", "z", "z_slope")
+
+
+def _phase(markers: Markers) -> np.ndarray:
+    """``(4, N)`` the markers' ``(y, y', z, z')``."""
+    p, v = markers.position, markers.velocity
+    return np.vstack([p[1], v[1] / v[0], p[2], v[2] / v[0]])
+
+
+def beamlet_moments(markers: Markers) -> dict[str, Any]:
+    """The power-weighted moments of a beamlet a library interpolates.
+
+    ``power`` (W), ``fractions`` of the power per charge state, ``x`` the mean position
+    along the beam (m), ``speed`` the mean speed (m/s), ``mean`` ``(4,)`` and
+    ``covariance`` ``(4, 4)`` of ``(y, y', z, z')`` (`PHASE`).
+    """
+    weight = markers.power
+    total = float(weight.sum())
+    if len(markers) == 0 or total <= 0.0:
+        raise ValueError("a beamlet needs markers that carry power")
+    u = _phase(markers)
+    mean = np.average(u, axis=1, weights=weight)
+    d = u - mean[:, None]
+    return {
+        "power": total,
+        "fractions": np.bincount(
+            markers.state, weights=weight, minlength=len(markers.states)
+        )
+        / total,
+        "x": float(np.average(markers.position[0], weights=weight)),
+        "speed": float(
+            np.average(np.linalg.norm(markers.velocity, axis=0), weights=weight)
+        ),
+        "mean": mean,
+        "covariance": (d * weight) @ d.T / total,
+    }
+
+
+def _grid_points(
+    axes: Mapping[str, Sequence[float] | np.ndarray],
+) -> list[dict[str, float]]:
+    """The states of a tensor grid's points, in C order (the last axis fastest)."""
+    names = list(axes)
+    return [
+        dict(zip(names, map(float, values), strict=True))
+        for values in itertools.product(*axes.values())
+    ]
+
+
+def _sqrt_psd(matrix: np.ndarray, inverse: bool = False) -> np.ndarray:
+    """The symmetric square root of a positive semi-definite matrix, or its pseudo-inverse."""
+    values, vectors = np.linalg.eigh(0.5 * (matrix + matrix.T))
+    values = np.clip(values, 0.0, None)
+    keep = values > 1e-12 * max(values.max(), 0.0)
+    root = np.zeros_like(values)
+    if inverse:
+        root[keep] = 1.0 / np.sqrt(values[keep])
+    else:
+        root[keep] = np.sqrt(values[keep])
+    return (vectors * root) @ vectors.T
+
+
+def _mapped(markers: Markers, target: Mapping[str, Any]) -> Markers:
+    """``markers`` mapped linearly onto the moments ``target`` (`beamlet_moments`).
+
+    The power of each state is scaled to the target's fractions (a state the markers do
+    not have cannot be made), the total to its power; then ``(y, y', z, z')`` is mapped by
+    ``u' = m_1 + C_1^{1/2} C_0^{-1/2} (u - m_0)`` (the covariance becomes ``C_1``), every
+    speed is scaled by the ratio of the mean speeds and every position shifted along ``x``.
+    """
+    own = beamlet_moments(markers)
+    fractions = np.asarray(target["fractions"], dtype=float)
+    ratio = np.divide(
+        fractions,
+        own["fractions"],
+        out=np.zeros_like(fractions),
+        where=own["fractions"] > 0.0,
+    )
+    power = markers.power * ratio[markers.state]
+    power *= target["power"] / power.sum()
+    scaled = Markers(
+        markers.position, markers.velocity, power, markers.state, markers.states
+    )
+    own = beamlet_moments(scaled)
+    u = _phase(scaled)
+    transform = _sqrt_psd(np.asarray(target["covariance"])) @ _sqrt_psd(
+        own["covariance"], inverse=True
+    )
+    u = np.asarray(target["mean"])[:, None] + transform @ (u - own["mean"][:, None])
+    speed = np.linalg.norm(scaled.velocity, axis=0) * (target["speed"] / own["speed"])
+    vx = speed / np.sqrt(1.0 + u[1] ** 2 + u[3] ** 2)
+    position = np.vstack([scaled.position[0] + (target["x"] - own["x"]), u[0], u[2]])
+    velocity = np.vstack([vx, u[1] * vx, u[3] * vx])
+    return Markers(position, velocity, power, scaled.state, scaled.states)
+
+
+@method(
+    equations={
+        "weights": r"w_{\mathbf k} = \prod_a \left( (1 - t_a) [k_a = i_a] + t_a [k_a = i_a + 1] \right), \qquad t_a = \frac{s_a - s_{a, i_a}}{s_{a, i_a + 1} - s_{a, i_a}}",
+        "moments": r"P = \sum_{\mathbf k} w_{\mathbf k} P_{\mathbf k}, \quad \mathbf m = \sum_{\mathbf k} w_{\mathbf k} \mathbf m_{\mathbf k}, \quad C = \sum_{\mathbf k} w_{\mathbf k} C_{\mathbf k} \quad (\text{also the state fractions, } \bar x, \bar v)",
+        "map": r"\mathbf u' = \mathbf m + C^{1/2} C_0^{-1/2} (\mathbf u - \mathbf m_0), \qquad \mathbf u = (y, y', z, z')",
+    },
+    assumptions=(
+        r"the beamlets tabulated on a tensor grid of states; between them the moments interpolated multilinearly in the cell of the state, outside the grid an error",
+        r"`mapped`: the nearest point's markers mapped linearly onto the interpolated moments, so the core follows the table smoothly and the halo keeps the nearest point's shape; $C$ the covariance about each point's own mean, $C^{1/2}$ the symmetric root",
+        r"`mixture`: the markers of the cell's corners with their powers times $w_{\mathbf k}$, exact at the points and two beams, not one in between, elsewhere",
+    ),
+)
+class BeamletLibrary:
+    """Beamlets tabulated over the local state of an aperture, and interpolated.
+
+    Attributes:
+        axes: The values of each state variable, increasing, e.g.
+            ``{"current_density": [...], "electron_ratio": [...]}``.
+        beamlets: The beamlet at every point of the grid of ``axes``, in C order (the
+            last axis fastest), as `Markers` at the exit plane.
+
+    `build` traces the beamlets, `beamlet` gives the beamlet of any state inside the grid,
+    `moments` its moments, and `to_dataset` / `from_dataset` store the library.
+    """
+
+    def __init__(
+        self,
+        axes: Mapping[str, Sequence[float] | np.ndarray],
+        beamlets: Sequence[Markers],
+    ) -> None:
+        """Check the axes and that there is a beamlet for every point."""
+        self.axes = {
+            name: np.asarray(values, dtype=float) for name, values in axes.items()
+        }
+        if not self.axes:
+            raise ValueError("a beamlet library needs at least one state variable")
+        for name, values in self.axes.items():
+            if values.ndim != 1 or values.size < 1 or np.any(np.diff(values) <= 0.0):
+                raise ValueError(f"the axis {name!r} needs increasing values")
+        self.shape = tuple(values.size for values in self.axes.values())
+        self.beamlets = list(beamlets)
+        if len(self.beamlets) != int(np.prod(self.shape)):
+            raise ValueError(
+                f"{len(self.beamlets)} beamlets for {int(np.prod(self.shape))} points"
+            )
+        if len({b.states for b in self.beamlets}) != 1:
+            raise ValueError("the beamlets of a library need the same states")
+        self._moments = [beamlet_moments(b) for b in self.beamlets]
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        """The state variables, in the order of the axes."""
+        return tuple(self.axes)
+
+    def points(self) -> list[dict[str, float]]:
+        """The states of the grid's points, in the order of ``beamlets``."""
+        return _grid_points(self.axes)
+
+    @classmethod
+    def build(
+        cls,
+        axes: Mapping[str, Sequence[float] | np.ndarray],
+        beamlet: Callable[[dict[str, float]], Markers],
+        workers: int = 1,
+    ) -> BeamletLibrary:
+        """Trace the beamlet of every point of the grid of ``axes``.
+
+        ``beamlet`` gives the markers of a state (a mapping from every axis name to its
+        value), e.g. a `beamtracer.BeamOptics` run reduced with
+        `beamtracer.beamline.beamlet_markers`. With ``workers > 1`` the points are traced in
+        that many processes: ``beamlet`` must then be an importable module-level function.
+        """
+        points = _grid_points(axes)
+        if workers > 1:
+            with ProcessPoolExecutor(workers, mp_context=default_context()) as pool:
+                beamlets = list(pool.map(beamlet, points))
+        else:
+            beamlets = [beamlet(point) for point in points]
+        return cls(axes, beamlets)
+
+    def _cell(self, state: Mapping[str, float]) -> list[tuple[int, float]]:
+        """The flat indices of the corners of the state's cell and their weights."""
+        missing = set(self.names) - set(state)
+        if missing:
+            raise KeyError(f"the state needs {sorted(missing)}")
+        per_axis = []
+        for name, values in self.axes.items():
+            s = float(state[name])
+            slack = 1e-12 * max(abs(values[0]), abs(values[-1]), 1e-300)
+            if not values[0] - slack <= s <= values[-1] + slack:
+                raise ValueError(
+                    f"{name} = {s} is outside the library ({values[0]} to {values[-1]})"
+                )
+            if values.size == 1:
+                per_axis.append([(0, 1.0)])
+                continue
+            i = int(
+                np.clip(
+                    np.searchsorted(values, s, side="right") - 1, 0, values.size - 2
+                )
+            )
+            t = float(np.clip((s - values[i]) / (values[i + 1] - values[i]), 0.0, 1.0))
+            per_axis.append([(i, 1.0 - t), (i + 1, t)])
+        corners = []
+        for combo in itertools.product(*per_axis):
+            weight = float(np.prod([w for _, w in combo]))
+            if weight > 0.0:
+                index = int(np.ravel_multi_index([k for k, _ in combo], self.shape))
+                corners.append((index, weight))
+        return corners
+
+    def moments(self, state: Mapping[str, float]) -> dict[str, Any]:
+        """The interpolated moments of the beamlet of ``state`` (`beamlet_moments`)."""
+        corners = self._cell(state)
+        moments = {}
+        for key in ("power", "fractions", "x", "speed", "mean", "covariance"):
+            moments[key] = sum(w * self._moments[k][key] for k, w in corners)
+        return moments
+
+    def beamlet(self, state: Mapping[str, float], method: str = "mapped") -> Markers:
+        """The beamlet of ``state``: at a point of the grid its own markers.
+
+        Between the points, ``"mapped"`` maps the nearest point's markers onto the
+        interpolated moments; ``"mixture"`` joins the corners' markers, each with its
+        power times its weight.
+        """
+        corners = self._cell(state)
+        if len(corners) == 1:
+            return self.beamlets[corners[0][0]]
+        if method == "mixture":
+            return Markers.concatenate(
+                [
+                    Markers(
+                        self.beamlets[k].position,
+                        self.beamlets[k].velocity,
+                        w * self.beamlets[k].power,
+                        self.beamlets[k].state,
+                        self.beamlets[k].states,
+                    )
+                    for k, w in corners
+                ]
+            )
+        if method != "mapped":
+            raise ValueError(f"method must be 'mapped' or 'mixture', got {method!r}")
+        nearest = max(corners, key=lambda corner: corner[1])[0]
+        return _mapped(self.beamlets[nearest], self.moments(state))
+
+    def to_dataset(self) -> xr.Dataset:
+        """The library as one dataset: the markers of every point, padded to the longest."""
+        count = np.array([len(b) for b in self.beamlets], dtype=np.int32)
+        size = int(count.max())
+        points = len(self.beamlets)
+        position = np.zeros((points, 3, size))
+        velocity = np.zeros((points, 3, size))
+        power = np.zeros((points, size))
+        state = np.zeros((points, size), dtype=np.int32)
+        for k, b in enumerate(self.beamlets):
+            n = len(b)
+            position[k, :, :n], velocity[k, :, :n] = b.position, b.velocity
+            power[k, :n], state[k, :n] = b.power, b.state
+        index = np.array(list(itertools.product(*(range(n) for n in self.shape))))
+        coords: dict[str, Any] = {
+            f"axis_{name}": (f"axis_{name}", values)
+            for name, values in self.axes.items()
+        }
+        data = {
+            "position": (("point", "component", "marker"), position, {"units": "m"}),
+            "velocity": (("point", "component", "marker"), velocity, {"units": "m/s"}),
+            "power": (("point", "marker"), power, {"units": "W"}),
+            "state": (("point", "marker"), state),
+            "count": ("point", count),
+        }
+        for a, name in enumerate(self.names):
+            data[f"index_{name}"] = ("point", index[:, a].astype(np.int32))
+        return xr.Dataset(
+            data,
+            coords={**coords, "component": ["x", "y", "z"]},
+            attrs={
+                "names": ",".join(self.names),
+                "states": ",".join(self.beamlets[0].states),
+            },
+        )
+
+    @classmethod
+    def from_dataset(cls, dataset: xr.Dataset) -> BeamletLibrary:
+        """The library `to_dataset` stored."""
+        names = str(dataset.attrs["names"]).split(",")
+        states = tuple(str(dataset.attrs["states"]).split(","))
+        axes = {name: dataset[f"axis_{name}"].values for name in names}
+        beamlets = []
+        for k in range(dataset.sizes["point"]):
+            n = int(dataset["count"].values[k])
+            beamlets.append(
+                Markers(
+                    dataset["position"].values[k, :, :n],
+                    dataset["velocity"].values[k, :, :n],
+                    dataset["power"].values[k, :n],
+                    dataset["state"].values[k, :n],
+                    states,
+                )
+            )
+        return cls(axes, beamlets)

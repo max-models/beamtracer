@@ -19,7 +19,7 @@ src/beamtracer/
   config.py            BeamOpticsConfig and its sections (beams, plasma, solenoids, ...)
   sections.py          grid, field walls, electrodes (shared config-file form with picnic)
   beamline.py          after the accelerator: Markers, ApertureGrid, Duct, FieldRegion, Calorimeter
-  apertures.py         the whole grid: SourceMap (the state of every aperture)
+  apertures.py         the whole grid: SourceMap (the state of every aperture), BeamletLibrary
   steering.py          steering_response, SteeringResponse: a beamlet's centroid kick per perturbation
   neutralizer.py       NeutralizerChannel: BeamOptics coupled to carafe's neutralizer global model
   electrospray.py      emitter tips: exact hyperboloid field, apex emission, emitter diagnostics
@@ -80,6 +80,7 @@ scripts/check_pypi_dependencies.py   CI check that main uses PyPI dependencies o
 | `UniformField` | `config.py` | A uniform E and/or B in a box of a 3D grid, weighted by each cell's share of the box; E added to the staggered edges of every patch (`BeamTracer3D.imposed_electric`, `BeamOptics._imposed_edges`), B to the magnetic nodes. |
 | `steering_response`, `SteeringResponse`, `plane_centroid` | `steering.py` | The derivatives of a beamlet's exit centroid by named perturbations, by central differences of `BeamOptics` runs. |
 | `SourceMap` | `apertures.py` | The state of every aperture of an `ApertureGrid` from fields over the grid (cell averages), and its current. |
+| `BeamletLibrary`, `beamlet_moments` | `apertures.py` | Beamlets traced on a tensor grid of states, interpolated: moments multilinearly, the nearest point's markers mapped onto them; `to_dataset`/`from_dataset`. |
 | `BeamMoments`, `plane_moments`, `mismatch` | `solver/diagnostics.py` | Current-weighted moments at a plane. |
 | `NeutralizerChannel`, `TracedNeutralizer` | `neutralizer.py` | Fixed-point iteration between a traced channel and carafe's `Neutralizer` (`solve()`). |
 | `Markers`, `ApertureGrid`, `Duct`, `FieldRegion`, `Calorimeter`, `beamline_summary` | `beamline.py` | 3D markers after the accelerator; straight-line duct with reionization; Boris push in static fields (residual-ion dump, stray field); calorimeter power maps and fits. |
