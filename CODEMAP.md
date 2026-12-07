@@ -140,7 +140,8 @@ every rank all plane crossings, statuses and trajectories. No GPU path in the so
 channel (`NeutralizerChannel.beam_config`), traces it with charge-state fractions, feeds the
 path-integrated fractions to carafe's global model, and iterates (`solve`). `beamline.py`
 starts where tracing ends: `beamlet_markers` turns a 2D beamlet into 3D `Markers`,
-`ApertureGrid.markers` copies it to every aperture, `FieldRegion.trace` and `Duct.trace`
+`ApertureGrid.markers` copies it to every aperture (or places a beamlet and a power of its
+own at each: `ApertureGrid.beamlets`), `FieldRegion.trace` and `Duct.trace`
 move them on, `Calorimeter.measure` records the power map.
 
 **Optimisation.** `Problem.evaluate` (`optimization/design.py`) builds a configuration from

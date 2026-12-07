@@ -19,6 +19,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `ApertureGrid.markers` takes a beamlet for every aperture (a list, or a function of the
+  aperture's index) and a `power` for every aperture, next to one beamlet copied to all of
+  them; `ApertureGrid.beamlets` gives the placed beamlets aperture by aperture. An aperture
+  with zero power emits no markers. The example "Grid" has an uneven grid.
 - Electrospray emitters: an `"emitter_tip"` electrode (simgeometry's `EmitterTip2D`, a
   hyperbolic profile with `base`, `apex`, `apex_radius` and `half_angle`), and
   `beamtracer.electrospray` with `HyperboloidField`, the exact potential of a hyperboloidal
