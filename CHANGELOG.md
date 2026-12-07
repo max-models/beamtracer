@@ -19,6 +19,14 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `UniformField` and `BeamOpticsConfig.uniform_fields`: a uniform E and/or B in boxes of a
+  3D grid on top of the solved field, each node and edge weighted by the share of its cell
+  in the box so that the field's integral across the box is exact (also on refined boxes).
+- `beamtracer.steering`: `steering_response` measures how a beamlet's exit centroid
+  `(y, y', z, z')` answers to named perturbations (an aperture offset, a uniform field in a
+  gap, ...) by central differences of `BeamOptics` runs; `SteeringResponse` holds the
+  derivatives, the second differences and the change of the shape, and adds up the kicks.
+  A displaced aperture steers as Davisson and Calbick's thin lens (within 2 % in the test).
 - `beamtracer.apertures.SourceMap`: the local state of every aperture of an `ApertureGrid`
   (current density, electron ratio, ...) from fields over the grid, as functions of `(y, z)`,
   gridded `DataArray`s or constants, averaged over each aperture's cell; the current of each
