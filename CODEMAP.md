@@ -19,6 +19,7 @@ src/beamtracer/
   config.py            BeamOpticsConfig and its sections (beams, plasma, solenoids, ...)
   sections.py          grid, field walls, electrodes (shared config-file form with picnic)
   beamline.py          after the accelerator: Markers, ApertureGrid, Duct, FieldRegion, Calorimeter
+  apertures.py         the whole grid: SourceMap (the state of every aperture)
   neutralizer.py       NeutralizerChannel: BeamOptics coupled to carafe's neutralizer global model
   electrospray.py      emitter tips: exact hyperboloid field, apex emission, emitter diagnostics
   _profiling.py        the scope-profiler tag "beamtracer"

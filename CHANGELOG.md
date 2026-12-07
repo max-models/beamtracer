@@ -19,6 +19,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `beamtracer.apertures.SourceMap`: the local state of every aperture of an `ApertureGrid`
+  (current density, electron ratio, ...) from fields over the grid, as functions of `(y, z)`,
+  gridded `DataArray`s or constants, averaged over each aperture's cell; the current of each
+  aperture; the profiles `linear_profile`, `parabolic_profile` and `gaussian_humps`.
 - `ApertureGrid.markers` takes a beamlet for every aperture (a list, or a function of the
   aperture's index) and a `power` for every aperture, next to one beamlet copied to all of
   them; `ApertureGrid.beamlets` gives the placed beamlets aperture by aperture. An aperture
