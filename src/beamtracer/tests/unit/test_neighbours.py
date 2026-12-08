@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import cunumpy as xp
 import numpy as np
 import pytest
 import xarray as xr
@@ -234,9 +235,10 @@ def test_refused_kernels_and_plates():
     assert len(again.shapes) == 9
     assert again.shapes[4].type == "aperture3d"
     assert np.allclose(again.shapes[4].vertices, [[0.0, 1.2e-3], [1e-3, 1.2e-3]])
-    inside = again.build().contains_points(
-        np.array([[0.5e-3, 0.5e-3], [0.0, 2.0e-3], [0.0, 0.0]])
-    )
+    with xp.use_backend("numpy"):  # the mesh classifies the electrodes on the host
+        inside = again.build().contains_points(
+            np.array([[0.5e-3, 0.5e-3], [0.0, 2.0e-3], [0.0, 0.0]])
+        )
     assert list(np.asarray(inside, dtype=bool)) == [False, True]
 
 

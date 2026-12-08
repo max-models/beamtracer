@@ -76,7 +76,9 @@ def _electrode(name: str, params: ObjectParams) -> Electrode:
     """Return the `Electrode` of an object with a Dirichlet potential."""
     if params.bc_type != "dirichlet" or params.bc_value is None:
         raise ValueError("BeamOptics electrodes need a Dirichlet potential")
-    obj = params.build()
+    # built on the host too: a shape may keep arrays of the backend it is built on
+    with xp.use_backend("numpy"):
+        obj = params.build()
 
     def inside(x: np.ndarray, y: np.ndarray) -> np.ndarray:
         # the mesh is classified on the host, whatever the active backend
@@ -90,7 +92,10 @@ def _electrode_3d(name: str, params: ObjectParams) -> Electrode3D:
     """Return the `Electrode3D` of a 3D object with a Dirichlet potential."""
     if params.bc_type != "dirichlet" or params.bc_value is None:
         raise ValueError("BeamOptics electrodes need a Dirichlet potential")
-    obj = params.build()
+    # built on the host too: a shape may keep arrays of the backend it is built on
+    # (simgeometry's Aperture3D its centre)
+    with xp.use_backend("numpy"):
+        obj = params.build()
 
     def inside(x: np.ndarray, y: np.ndarray, z: np.ndarray) -> np.ndarray:
         with xp.use_backend("numpy"):
