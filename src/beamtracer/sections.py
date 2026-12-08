@@ -42,6 +42,7 @@ OBJECT_TYPES = (
     "tube",
     "cone",
     "emitter_tip",
+    "aperture3d",
 )
 
 
@@ -536,6 +537,7 @@ _OBJECT_ARGUMENTS = {
     "tube": ("start", "end", "inner_radius", "outer_radius"),
     "cone": ("start", "end", "start_radius", "end_radius"),
     "emitter_tip": ("axis", "position", "base", "apex", "apex_radius", "half_angle"),
+    "aperture3d": ("axis", "center_coords", "vertices", "lower_bound", "upper_bound"),
 }
 
 #: The geometry entries of a shape, in the order of `ShapeParams`.
@@ -556,10 +558,13 @@ _GEOMETRY = (
     "apex",
     "apex_radius",
     "half_angle",
+    "center_coords",
+    "lower_bound",
+    "upper_bound",
 )
 
 #: The shapes of a 3D grid (the others are 2D).
-OBJECT_TYPES_3D = ("cuboid", "sphere", "cylinder", "tube", "cone")
+OBJECT_TYPES_3D = ("cuboid", "sphere", "cylinder", "tube", "cone", "aperture3d")
 
 
 @dataclass
@@ -577,7 +582,7 @@ class ShapeParams:
     midpoint: Any = unit_field("m", None)
     side_lengths: Any = unit_field("m", None)
     radius: float | None = unit_field("m", None)
-    axis: int | None = None
+    axis: int | str | None = None
     position: float | None = unit_field("m", None)
     start: Any = unit_field("m", None)
     end: Any = unit_field("m", None)
@@ -589,6 +594,9 @@ class ShapeParams:
     apex: float | None = unit_field("m", None)
     apex_radius: float | None = unit_field("m", None)
     half_angle: float | None = unit_field("deg", None)
+    center_coords: Any = unit_field("m", None)
+    lower_bound: Any = unit_field("m", None)
+    upper_bound: Any = unit_field("m", None)
 
     def __post_init__(self) -> None:
         """Convert the lengths to metres and check the type."""
@@ -606,6 +614,7 @@ class ShapeParams:
         """Return the simgeometry object (with ``contains_points``)."""
         from simgeometry.objects import (
             Aperture2D,
+            Aperture3D,
             Circle,
             Cone,
             Cuboid,
@@ -632,6 +641,7 @@ class ShapeParams:
             "tube": Tube,
             "cone": Cone,
             "emitter_tip": EmitterTip2D,
+            "aperture3d": Aperture3D,
         }
         return classes[self.type](**self.arguments(), bc=bc)
 
@@ -679,7 +689,7 @@ class ObjectParams:
     midpoint: Any = unit_field("m", None)
     side_lengths: Any = unit_field("m", None)
     radius: float | None = unit_field("m", None)
-    axis: int | None = None
+    axis: int | str | None = None
     position: float | None = unit_field("m", None)
     start: Any = unit_field("m", None)
     end: Any = unit_field("m", None)
@@ -691,6 +701,9 @@ class ObjectParams:
     apex: float | None = unit_field("m", None)
     apex_radius: float | None = unit_field("m", None)
     half_angle: float | None = unit_field("deg", None)
+    center_coords: Any = unit_field("m", None)
+    lower_bound: Any = unit_field("m", None)
+    upper_bound: Any = unit_field("m", None)
     shapes: list[ShapeParams] | None = None
 
     def __post_init__(self) -> None:
