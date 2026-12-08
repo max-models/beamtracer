@@ -51,13 +51,16 @@ def plane_centroid(
     Returns ``(centroid, shape, current)``: ``centroid`` ``(y, y', z, z')`` and ``shape``
     the rms about it (`CENTROID`, `SHAPE`), weighted by the absolute current of each
     crossing, of one species (by index) or of all, and the current they carry (A).
+    Crossings that carry no current at all (a test beamlet) are weighted equally.
     """
     keep = hits.direction > 0
     if species is not None:
         keep &= hits.species == species
-    weight = np.abs(hits.current[keep])
-    if not keep.any() or weight.sum() <= 0.0:
+    if not keep.any():
         raise ValueError(f"no beam crosses the plane x = {hits.position_x}")
+    weight = np.abs(hits.current[keep])
+    if weight.sum() <= 0.0:
+        weight = np.ones_like(weight)
     point, velocity = hits.point[:, keep], hits.velocity[:, keep]
     values = np.vstack(
         [

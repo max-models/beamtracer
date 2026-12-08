@@ -28,7 +28,9 @@ Each step is an example with its figures:
    over the grid, and `BeamletLibrary` interpolates beamlets traced on a grid of states
    ([Beamlet library](/beamtracer/examples/beamlet-library/)). How a beamlet answers to an
    aperture offset or a weak transverse field, the dipoles that steer it, is measured by
-   `beamtracer.steering` ([Steering](/beamtracer/examples/steering/)).
+   `beamtracer.steering` ([Steering](/beamtracer/examples/steering/)), and the push of a
+   beamlet's neighbours, a kernel per ampere summed over the grid, by `beamtracer.neighbours`
+   ([Neighbouring beamlets](/beamtracer/examples/neighbours/)).
 2. **[Dump](/beamtracer/examples/beamline-dump/).** `FieldRegion` pushes the ions left after
    the neutralizer through the residual-ion dump onto its plates (Boris's method in static
    fields), and the ions reionized in the duct onto its walls in the stray field.

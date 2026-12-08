@@ -21,6 +21,7 @@ src/beamtracer/
   beamline.py          after the accelerator: Markers, ApertureGrid, Duct, FieldRegion, Calorimeter
   apertures.py         the whole grid: SourceMap (the state of every aperture), BeamletLibrary
   steering.py          steering_response, SteeringResponse: a beamlet's centroid kick per perturbation
+  neighbours.py        neighbour_kernel, NeighbourKernel, aperture_plate: the push of neighbouring beamlets
   neutralizer.py       NeutralizerChannel: BeamOptics coupled to carafe's neutralizer global model
   electrospray.py      emitter tips: exact hyperboloid field, apex emission, emitter diagnostics
   _profiling.py        the scope-profiler tag "beamtracer"
@@ -79,6 +80,7 @@ scripts/check_pypi_dependencies.py   CI check that main uses PyPI dependencies o
 | `Fragmentation`, `NeutralFragments`, `fly` | `solver/fragmentation.py` | Decay in flight with stratified (noise-free) sampling; neutrals flown straight after the trace. |
 | `UniformField` | `config.py` | A uniform E and/or B in a box of a 3D grid, weighted by each cell's share of the box; E added to the staggered edges of every patch (`BeamTracer3D.imposed_electric`, `BeamOptics._imposed_edges`), B to the magnetic nodes. |
 | `steering_response`, `SteeringResponse`, `plane_centroid` | `steering.py` | The derivatives of a beamlet's exit centroid by named perturbations, by central differences of `BeamOptics` runs. |
+| `neighbour_kernel`, `NeighbourKernel`, `aperture_plate` | `neighbours.py` | The kick of a beamlet per ampere of a neighbour (and per closed aperture) from the runs of a small array; summed over a grid. |
 | `SourceMap` | `apertures.py` | The state of every aperture of an `ApertureGrid` from fields over the grid (cell averages), and its current. |
 | `BeamletLibrary`, `beamlet_moments` | `apertures.py` | Beamlets traced on a tensor grid of states, interpolated: moments multilinearly, the nearest point's markers mapped onto them; `to_dataset`/`from_dataset`. |
 | `BeamMoments`, `plane_moments`, `mismatch` | `solver/diagnostics.py` | Current-weighted moments at a plane. |

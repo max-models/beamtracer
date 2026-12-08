@@ -19,6 +19,16 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `beamtracer.neighbours`: `neighbour_kernel` measures the kick of a beamlet per ampere of a
+  neighbour at each lattice offset, from three runs of a small array of apertures (no
+  current, the centre aperture lit, the centre aperture closed) with current-free test
+  beamlets; `NeighbourKernel.kicks` sums it over a grid for given currents and `edge_kicks`
+  the vacuum kick of the closed apertures around it. `aperture_plate` makes a grid plate
+  with round apertures at lattice sites, from the new 3D shape `aperture3d` (simgeometry's
+  `Aperture3D`, solid around its opening within its box). `plane_centroid` weights
+  current-free crossings equally.
+- The example "Neighbouring beamlets": the kernel of a two-grid accelerator against a line
+  charge between conducting planes, and the kicks of a group of 5 × 16 apertures.
 - `beamtracer.apertures.BeamletLibrary`: beamlets traced once on a grid of local states
   (in worker processes if asked) and interpolated between them: the moments (power,
   centroid and covariance of `(y, y', z, z')`, mean speed, charge-state fractions)
