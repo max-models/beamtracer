@@ -17,7 +17,7 @@ with the centre aperture closed gives the kick of a missing aperture in the vacu
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -29,12 +29,13 @@ from beamtracer.beamline import ApertureGrid
 from beamtracer.config import BeamOpticsConfig
 from beamtracer.model import BeamOptics
 from beamtracer.sections import ObjectParams, ShapeParams
-from beamtracer.steering import CENTROID, plane_centroid
+from beamtracer.steering import CENTROID, SHAPE, plane_centroid
 
 __all__ = [
     "CASES",
     "NeighbourKernel",
     "aperture_beam_name",
+    "aperture_beamlets",
     "aperture_plate",
     "neighbour_kernel",
 ]
@@ -65,14 +66,19 @@ def aperture_plate(
     sites: Iterable[tuple[int, int]],
     potential: float,
     margin: int = 1,
+    shifts: Mapping[tuple[int, int], Sequence[float]] | None = None,
 ) -> ObjectParams:
     """A grid plate from ``x = start`` to ``end`` with round apertures at lattice sites.
 
-    The aperture at site ``(m, n)`` is centred at ``(m p_y, n p_z)`` with ``radius``; the
-    plate is solid around it within the cell of the site, and solid in every other cell of
-    the sites' bounding box widened by ``margin`` cells (a site left out is a closed
-    aperture). One electrode at ``potential`` (V), a union of a tile per cell. Lengths in
-    m, or Quantities.
+    The aperture at site ``(m, n)`` is centred at ``(m p_y, n p_z)``, moved by
+    ``shifts[(m, n)]`` ``(dy, dz)`` if given, with ``radius``; the plate is solid around it
+    within the cell of the site, and solid in every other cell of the sites' bounding box
+    widened by ``margin`` cells (a site left out is a closed aperture). One electrode at
+    ``potential`` (V), a union of a tile per cell. Lengths in m, or Quantities.
+
+    Keep the surfaces off the mesh's nodes (the radius, the faces, the shifted centres
+    plus or minus the radius): a node exactly on a surface is put on one side of it by
+    rounding, differently on either side of an aperture, which turns the beamlets.
     """
     start, end, radius = (
         float(to_unit(value, "m", name))
@@ -86,6 +92,15 @@ def aperture_plate(
         raise ValueError("aperture_plate needs start < end and a positive radius")
     if 2.0 * radius >= min(py, pz):
         raise ValueError("the apertures overlap: 2 radius must be below the pitch")
+    moved = {
+        (int(m), int(n)): tuple(float(d) for d in to_unit(shift, "m", "shifts"))
+        for (m, n), shift in (shifts or {}).items()
+    }
+    if set(moved) - open_sites:
+        raise ValueError(f"shifts of closed sites: {sorted(set(moved) - open_sites)}")
+    for dy, dz in moved.values():
+        if abs(dy) + radius >= 0.5 * py or abs(dz) + radius >= 0.5 * pz:
+            raise ValueError("a shifted aperture must stay inside its cell")
     ms = [m for m, _ in open_sites]
     ns = [n for _, n in open_sites]
     shapes = []
@@ -94,11 +109,12 @@ def aperture_plate(
             lower = (start, (m - 0.5) * py, (n - 0.5) * pz)
             upper = (end, (m + 0.5) * py, (n + 0.5) * pz)
             if (m, n) in open_sites:
+                dy, dz = moved.get((m, n), (0.0, 0.0))
                 shapes.append(
                     ShapeParams(
                         "aperture3d",
                         axis="x",
-                        center_coords=(m * py, n * pz),
+                        center_coords=(m * py + dy, n * pz + dz),
                         vertices=((start, radius), (end, radius)),
                         lower_bound=lower,
                         upper_bound=upper,
@@ -250,20 +266,75 @@ class NeighbourKernel:
         )
 
 
+def aperture_beamlets(model: BeamOptics, plane: float) -> xr.Dataset:
+    """The beamlet through every aperture at the plane ``x = plane``, after a run.
+
+    The beams named by `aperture_beam_name` that cross the plane, over the dim
+    ``aperture`` with their lattice sites ``m`` and ``n``: ``centroid`` and ``shape``
+    (`beamtracer.steering.CENTROID`, `beamtracer.steering.SHAPE`), the rms emittances
+    ``emittance_y`` and ``emittance_z`` (m rad, of ``(y, y')`` and ``(z, z')`` about the
+    centroid) and the ``current`` crossing (A; with symmetry planes, the part of the
+    beamlet in the domain). Weighted by the current of each crossing, or equally for a
+    current-free test beamlet.
+    """
+    hits = model.plane(plane)
+    sites, rows = [], []
+    for index, name in enumerate(model.species_names):
+        site = _site(name)
+        keep = (hits.species == index) & (hits.direction > 0)
+        if site is None or not keep.any():
+            continue
+        centroid, shape, current = plane_centroid(hits, index)
+        weight = np.abs(hits.current[keep])
+        if weight.sum() <= 0.0:
+            weight = np.ones_like(weight)
+        point, velocity = hits.point[:, keep], hits.velocity[:, keep]
+        emittance = []
+        for axis in (1, 2):
+            position = point[axis] - np.average(point[axis], weights=weight)
+            slope = velocity[axis] / velocity[0]
+            slope = slope - np.average(slope, weights=weight)
+            moments = np.cov(np.vstack([position, slope]), aweights=weight, bias=True)
+            emittance.append(float(np.sqrt(max(np.linalg.det(moments), 0.0))))
+        sites.append(site)
+        rows.append((centroid, shape, emittance, current))
+    count = len(sites)
+    return xr.Dataset(
+        {
+            "centroid": (
+                ("aperture", "component"),
+                np.reshape([r[0] for r in rows], (count, 4)),
+            ),
+            "shape": (
+                ("aperture", "shape_component"),
+                np.reshape([r[1] for r in rows], (count, 4)),
+            ),
+            "emittance_y": ("aperture", [r[2][0] for r in rows], {"units": "m rad"}),
+            "emittance_z": ("aperture", [r[2][1] for r in rows], {"units": "m rad"}),
+            "current": ("aperture", [r[3] for r in rows], {"units": "A"}),
+        },
+        coords={
+            "m": ("aperture", np.array([s[0] for s in sites], dtype=np.int64)),
+            "n": ("aperture", np.array([s[1] for s in sites], dtype=np.int64)),
+            "component": list(CENTROID),
+            "shape_component": list(SHAPE),
+        },
+    )
+
+
 def _centroids(
     config: BeamOpticsConfig, plane: float
 ) -> dict[tuple[int, int], np.ndarray]:
     """The exit centroid of the beamlet through every named aperture that crosses."""
     model = BeamOptics(config)
     model.run()
-    hits = model.plane(plane)
-    found = {}
-    for index, name in enumerate(model.species_names):
-        site = _site(name)
-        crossing = np.any((hits.species == index) & (hits.direction > 0))
-        if site is not None and crossing:
-            found[site] = plane_centroid(hits, index)[0]
-    return found
+    data = aperture_beamlets(model, plane)
+    return {
+        (int(m), int(n)): centroid
+        for m, n, centroid in zip(
+            data.m.values, data.n.values, data.centroid.values, strict=True
+        )
+    }
 
 
 def _mirrored(

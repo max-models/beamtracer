@@ -21,31 +21,44 @@ from beamtracer.config import BeamSpecies3D
 from beamtracer.neighbours import (
     NeighbourKernel,
     aperture_beam_name,
+    aperture_beamlets,
     aperture_plate,
     neighbour_kernel,
 )
-from beamtracer.steering import plane_centroid
+from beamtracer.steering import CENTROID, plane_centroid, steering_response
 
 NEUMANN = FieldBoundaryCondition.neumann(0.0)
 DIRICHLET = FieldBoundaryCondition.dirichlet
 PITCH = 4e-3
-RADIUS = 1.2e-3
+RADIUS = 1.3e-3  # the surfaces between the nodes: on a node, rounding picks its side
 H = 0.4e-3
 GAP = 4e-3  # between the grids
-PLATES = ((0.0, 1e-3, 0.0), (5e-3, 6e-3, -5000.0))
+PLATES = ((0.0, 1e-3, 0.0), (5e-3, 5.8e-3, -5000.0))
 LENGTH, EXIT = 6.8e-3, 6.6e-3
-DENSITY, BEAM_RADIUS = 100.0, 0.6e-3  # the lit beamlet, A/m^2 and m
-CURRENT = DENSITY * np.pi * BEAM_RADIUS**2
+DENSITY, SIDE = 100.0, 1.0e-3  # the lit beamlet, A/m^2 and m
+CURRENT = DENSITY * SIDE**2
 ENERGY = 1000.0
 MASS = 1.007276 * constants.atomic_mass
+
+
+def fold(m: int, n: int, quarter: bool) -> int:
+    """How many copies of a beamlet the symmetry planes fold onto the domain."""
+    return (2 if quarter and m == 0 else 1) * (2 if quarter and n == 0 else 1)
+
+
+def beamlet(m: int, n: int, density: float) -> BeamSpecies3D:
+    """The beamlet of aperture ``(m, n)``: a square sampled symmetrically about its axis,
+    so that the centroid of a lone beamlet is on its axis to rounding."""
+    return BeamSpecies3D(
+        aperture_beam_name(m, n), density, (0.0, m * PITCH, n * PITCH), (SIDE, SIDE),
+        energy=ENERGY, transverse_temperature=0.0, num_particles=36,
+    )  # fmt: skip
 
 
 def array(case: str, reach: int = 2, quarter: bool = True) -> BeamOpticsConfig:
     """A two-grid accelerator of ``(2 reach + 1)^2`` apertures, a quarter by symmetry.
 
-    The beams start in the first grid's apertures; the beamlet of the centre aperture is
-    a disc (its quarter in the domain, so a quarter of its density), the test beamlets
-    are squares sampled symmetrically about their axes.
+    The beams start in the first grid's apertures; only the centre aperture's is lit.
     """
     low = 0 if quarter else -reach
     sites = [(m, n) for m in range(low, reach + 1) for n in range(low, reach + 1)]
@@ -53,24 +66,9 @@ def array(case: str, reach: int = 2, quarter: bool = True) -> BeamOpticsConfig:
     beams = []
     for m, n in open_sites:
         lit = case == "lit" and (m, n) == (0, 0)
-        centre = (0.0, m * PITCH, n * PITCH)
-        if (m, n) == (0, 0):
-            density = DENSITY / (4 if quarter else 1) if lit else 0.0
-            shape, size, count = "disc", (BEAM_RADIUS,), 40
-        else:
-            density, shape, size, count = 0.0, "rectangle", (0.8e-3, 0.8e-3), 16
-        beams.append(
-            BeamSpecies3D(
-                aperture_beam_name(m, n),
-                density,
-                centre,
-                size,
-                shape=shape,
-                energy=ENERGY,
-                transverse_temperature=0.0,
-                num_particles=count,
-            )  # fmt: skip
-        )
+        # folded onto the symmetry planes: the share of the beamlet in the domain
+        density = DENSITY / fold(m, n, quarter) if lit else 0.0
+        beams.append(beamlet(m, n, density))
     side = (reach + 0.5) * PITCH
     cells = int(round(side / H))
     return BeamOpticsConfig(
@@ -117,9 +115,8 @@ def test_the_kernel_pushes_outwards_and_is_symmetric(kernel):
         # outwards, away from the lit aperture; odd in each offset
         assert np.sign(k[1]) == np.sign(m) and np.sign(k[3]) == np.sign(n)
         assert np.allclose(value(kernel, "kick", -m, n)[[1, 3]], k[[1, 3]] * [-1, 1])
-        # the layout is square: the kernel is symmetric in y <-> z, to the lit disc's
-        # sampling (a sunflower, not square)
-        assert value(kernel, "kick", n, m)[3] == pytest.approx(k[1], rel=5e-3, abs=1e-9)
+        # the layout is square: the kernel is symmetric in y <-> z
+        assert value(kernel, "kick", n, m)[3] == pytest.approx(k[1], rel=1e-6)
     # a closed aperture turns its neighbours towards it in the accelerating gap
     assert value(kernel, "missing", 1, 0)[1] != 0.0
 
@@ -168,16 +165,14 @@ def test_the_quarter_measures_the_whole_array():
         lambda case: array(case, reach=1), CURRENT, (PITCH, PITCH), EXIT
     )
     assert np.array_equal(whole.offsets, quarter.offsets)
-    # the whole array's kernel is odd to the lit disc's sampling, 1 % of the largest kick
     scale = np.abs(whole.kick).max(axis=1, keepdims=True)
-    assert np.all(np.abs(whole.kick - quarter.kick) < 0.015 * scale)
-    # a closed aperture's kick is a small change of the vacuum field (1e-4 rad here),
-    # sensitive to how the mesh cuts the plates: 15 % between the two
+    assert np.all(np.abs(whole.kick - quarter.kick) < 0.01 * scale)
+    # a closed aperture's kick, a small change of the vacuum field (1e-4 rad here): 3 %
     big = np.abs(quarter.missing) > 0.1 * np.abs(quarter.missing).max(
         axis=1, keepdims=True
     )
     assert np.all(np.sign(whole.missing[big]) == np.sign(quarter.missing[big]))
-    assert np.allclose(whole.missing[big], quarter.missing[big], rtol=0.2)
+    assert np.allclose(whole.missing[big], quarter.missing[big], rtol=0.05)
 
 
 def test_the_kicks_of_a_grid(kernel):
@@ -254,8 +249,7 @@ def test_a_lost_test_beamlet_is_an_error():
                 "halo",
                 0.0,
                 (0.0, 0.5 * PITCH, 0.5 * PITCH),
-                (0.1e-3,),
-                shape="disc",
+                (0.1e-3, 0.1e-3),
                 energy=ENERGY,
                 transverse_temperature=0.0,
                 num_particles=4,
@@ -264,9 +258,147 @@ def test_a_lost_test_beamlet_is_an_error():
         if case == "lit":
             closed = [(m, n) for m in range(2) for n in range(2) if (m, n) != (1, 0)]
             config.objects["grid 1"] = aperture_plate(
-                5e-3, 6e-3, RADIUS, (PITCH, PITCH), closed, -5000.0
+                5e-3, 5.8e-3, RADIUS, (PITCH, PITCH), closed, -5000.0
             )
         return config
 
     with pytest.raises(ValueError, match="no test beamlet"):
         neighbour_kernel(blocked, CURRENT, (PITCH, PITCH), EXIT)
+
+
+SHIFT = 0.15e-3  # the offset of a row's apertures in the second grid, off the nodes
+
+
+def group(
+    lit: bool = True,
+    scale=lambda m, n: 1.0,
+    shift: float = 0.0,
+    margin: int = 2,
+) -> xr.Dataset:
+    """A group of 3 x 3 apertures in a solid plate (a quarter), every beamlet lit.
+
+    The plate around the group lies in the domain: its faces are mirrors, so an array
+    reaching them would be an endless lattice. ``scale`` multiplies the current density of
+    aperture ``(m, n)``; ``shift`` moves the rows ``n = +-1`` apart in the second grid.
+    """
+    sites = [(m, n) for m in range(2) for n in range(2)]
+    side = (1 + margin + 0.5) * PITCH
+    cells = int(round(side / H))
+    shifts = {(m, n): (0.0, shift) for m, n in sites if n == 1} if shift else None
+    config = array("vacuum", reach=1).replace(
+        grid=GridParams(
+            ndim=3,
+            num_gridpoints=(int(round(LENGTH / H)) + 1, cells + 1, cells + 1),
+            lower_bound=(0.0, 0.0, 0.0),
+            upper_bound=(LENGTH, side, side),
+        ),
+        objects={
+            f"grid {k}": aperture_plate(
+                start,
+                end,
+                RADIUS,
+                (PITCH, PITCH),
+                sites,
+                v,
+                margin=margin + 1,
+                shifts=shifts if k == 1 else None,
+            )  # fmt: skip
+            for k, (start, end, v) in enumerate(PLATES)
+        },
+        beams=[
+            beamlet(m, n, DENSITY * scale(m, n) / fold(m, n, True) if lit else 0.0)
+            for m, n in sites
+        ],
+        iterations=4 if lit else 1,
+    )
+    return aperture_beamlets(BeamOptics(config).run(), EXIT)
+
+
+def at(data: xr.Dataset, m: int, n: int, name: str) -> float:
+    """A centroid component (or another variable) of the beamlet of site ``(m, n)``."""
+    site = (data.m.values == m) & (data.n.values == n)
+    values = data.centroid.sel(component=name) if name in CENTROID else data[name]
+    return float(values.values[site][0])
+
+
+SITES = [(m, n) for m in (-1, 0, 1) for n in (-1, 0, 1)]
+GROUP = ApertureGrid(
+    np.array([[m * PITCH for m, _ in SITES], [n * PITCH for _, n in SITES]])
+)
+
+
+def test_a_group_is_the_sum_of_its_parts(kernel):
+    """The kicks of a 3 x 3 group against the kernel: the closed apertures around it in
+    the vacuum field, the neighbours' space charge, also for uneven currents."""
+    vacuum, even = group(lit=False), group()
+    tilted = group(scale=lambda m, n: 1.0 + 0.5 * abs(n))
+    plate = kernel.edge_kicks(GROUP)
+    pushes = kernel.kicks(GROUP, np.full(9, CURRENT))
+    currents = np.array([CURRENT * (1.0 + 0.5 * abs(n)) for _, n in SITES])
+    uneven = kernel.kicks(GROUP, currents)
+    for site, tolerance in (((1, 0), 0.01), ((1, 1), 0.03)):
+        i = SITES.index(site)
+        assert at(vacuum, *site, "y_slope") == pytest.approx(plate[1, i], rel=tolerance)
+        space_charge = at(even, *site, "y_slope") - at(vacuum, *site, "y_slope")
+        assert space_charge == pytest.approx(pushes[1, i], rel=0.02)
+        space_charge = at(tilted, *site, "y_slope") - at(vacuum, *site, "y_slope")
+        assert space_charge == pytest.approx(uneven[1, i], rel=0.02)
+    i = SITES.index((0, 1))
+    space_charge = at(tilted, 0, 1, "z_slope") - at(vacuum, 0, 1, "z_slope")
+    assert space_charge == pytest.approx(uneven[3, i], rel=0.02)
+    # the centre beamlet, all neighbours even: no kick at all
+    assert abs(at(even, 0, 0, "y_slope")) < 1e-15
+    # the beamlets: the lattice sites, their currents (the share in the quarter)
+    assert sorted(zip(even.m.values, even.n.values, strict=True)) == [
+        (0, 0),
+        (0, 1),
+        (1, 0),
+        (1, 1),
+    ]
+    assert at(even, 1, 1, "current") == pytest.approx(CURRENT)
+    assert at(even, 0, 0, "current") == pytest.approx(CURRENT / 4)
+    assert np.all(even.emittance_y > 0.0) and np.all(even.emittance_z > 0.0)
+
+
+def test_rows_moved_in_the_second_grid_steer_as_one_aperture_does():
+    """A pair of rows moved apart against the coefficient of the centre aperture moved
+    alone (Davisson and Calbick: -E_1 / (4 U) = -52 1/m); the rest is the moved
+    neighbours' lenses, below 2 % of the kick."""
+
+    def moved(values: dict[str, float]) -> BeamOpticsConfig:
+        sites = [(m, n) for m in (-1, 0, 1) for n in (-1, 0, 1)]
+        shift = {(0, 0): (0.0, values["offset"])}
+        config = array("vacuum", reach=1, quarter=False)
+        config.objects["grid 1"] = aperture_plate(
+            *PLATES[1][:2], RADIUS, (PITCH, PITCH), sites, PLATES[1][2], shifts=shift
+        )
+        return config
+
+    response = steering_response(
+        moved, {"offset": SHIFT}, plane=EXIT, species=aperture_beam_name(0, 0)
+    )
+    coefficient = response.coefficient("z_slope", "offset")
+    assert coefficient == pytest.approx(-1.25e6 / (4 * 6000.0), rel=0.02)
+    vacuum = group(lit=False)
+    shifted = group(lit=False, shift=SHIFT)
+    for m in (0, 1):
+        kick = at(shifted, m, 1, "z_slope") - at(vacuum, m, 1, "z_slope")
+        assert kick == pytest.approx(coefficient * SHIFT, rel=0.02)
+    assert abs(at(shifted, 1, 0, "z_slope")) < 1e-15  # the middle row is not moved
+
+
+def test_refused_shifts():
+    with pytest.raises(ValueError, match="closed sites"):
+        aperture_plate(
+            0.0, 1e-3, RADIUS, (PITCH, PITCH), [(0, 0)], 0.0, shifts={(1, 0): (0, 0)}
+        )
+    with pytest.raises(ValueError, match="inside its cell"):
+        aperture_plate(
+            0.0,
+            1e-3,
+            RADIUS,
+            (PITCH, PITCH),
+            [(0, 0)],
+            0.0,
+            shifts={(0, 0): (0.8e-3, 0)},
+        )

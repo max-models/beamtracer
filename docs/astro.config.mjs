@@ -127,6 +127,7 @@ export default defineDocs({
 				{ label: 'Beamlet library', slug: 'examples/beamlet-library' },
 				{ label: 'Steering', slug: 'examples/steering' },
 				{ label: 'Neighbouring beamlets', slug: 'examples/neighbours' },
+				{ label: 'Superposition check', slug: 'examples/superposition' },
 				{ label: 'Dump', slug: 'examples/beamline-dump' },
 				{ label: 'Duct', slug: 'examples/beamline-duct' },
 				{ label: 'Calorimeter', slug: 'examples/beamline-calorimeter' },

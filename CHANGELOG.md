@@ -29,6 +29,11 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   current-free crossings equally.
 - The example "Neighbouring beamlets": the kernel of a two-grid accelerator against a line
   charge between conducting planes, and the kicks of a group of 5 × 16 apertures.
+- `aperture_beamlets`: the centroid, shape, emittances and current of the beamlet through
+  every aperture of a run; `aperture_plate` moves apertures by `shifts`.
+- The example "Superposition check": groups of 3 × 3 and 5 × 5 apertures run whole against
+  the kernel's sums (even and uneven currents, the plate around the group, moved rows, the
+  beamlets' shapes, the plane where the field ends behind the grids).
 - `beamtracer.apertures.BeamletLibrary`: beamlets traced once on a grid of local states
   (in worker processes if asked) and interpolated between them: the moments (power,
   centroid and covariance of `(y, y', z, z')`, mean speed, charge-state fractions)
