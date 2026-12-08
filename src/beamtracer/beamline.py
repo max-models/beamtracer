@@ -29,8 +29,12 @@ divergence from such maps the way the experiments do, to set against the markers
 own `Markers.rms_angle`.
 
 `beamline_summary` adds up where the power went, and
-`Markers.to_dataset` hands the neutrals at the port on, placed in the tokamak's
-frame with `Markers.placed`.
+`Markers.to_dataset` hands the neutrals at the port on in takeout's beam-marker
+layout (`takeout.beam_markers`), placed in the tokamak's frame with a
+`takeout.Placement`. The same placement samples the tokamak's field along the
+beamline (`Placement.field_in_beamline`), as a field map for a `FieldRegion`. Every
+marker keeps the index of its beamlet (`Markers.beamlet`, set by `ApertureGrid`)
+through the beamline and into the dataset.
 
 The settings of the beamline (`gaussian_beam`, `beamlet_markers`, `ApertureGrid`,
 `Duct`, `FieldRegion`, `Calorimeter` and the positions of `box_field` and
@@ -53,7 +57,7 @@ from mpiparticles import boris_velocity
 from plasmacoll.units import convert_units, to_array, to_unit, unit_field, unit_metadata
 from scipy import constants
 from simgeometry.crossings import crossings
-from takeout import FieldMap
+from takeout import FieldMap, Placement, beam_markers, check_beam_markers
 
 from beamtracer.solver.charge_changing import AxialProfile, Density
 from beamtracer.solver.tracer import PlaneHits
@@ -91,12 +95,12 @@ def _as_profile(density: Density) -> AxialProfile:
         "weight": r"w = \frac{P}{\tfrac12 m |\mathbf v|^2} \quad [\mathrm{s^{-1}}]",
         "rms_angle": r"\theta_{y,z} = \sqrt{\left\langle (s - \langle s \rangle)^2 \right\rangle_P}, \qquad s = \frac{v_y}{v_x}, \ \frac{v_z}{v_x}",
         "drift": r"\mathbf x \leftarrow \mathbf x + \mathbf v\, \frac{x_\mathrm{plane} - x}{v_x}",
-        "placed": r"\mathbf x' = R\, (\mathbf x - x_0 \hat{\mathbf x}) + \mathbf o, \qquad R = [\hat{\mathbf e}_x, \hat{\mathbf e}_z \times \hat{\mathbf e}_x, \hat{\mathbf e}_z]",
+        "placed": r"\mathbf x' = R\, (\mathbf x - x_0 \hat{\mathbf x}) + \mathbf o, \qquad R = [\hat{\mathbf e}_x, \hat{\mathbf e}_z \times \hat{\mathbf e}_x, \hat{\mathbf e}_z] \quad \text{(`takeout.Placement`)}",
     },
     assumptions=(
         r"markers are streams of particles on straight lines (no field acts on them outside a `FieldRegion`); $\langle\cdot\rangle_P$ weighted by the power",
         r"`placed`: $\hat{\mathbf e}_x$ along `direction`, $\hat{\mathbf e}_z$ the part of `up` normal to it",
-        r"the weight (particles per second) is what freeofcharge reads as a neutral beam",
+        r"the weight (particles per second) is what freeofcharge reads as a neutral beam; the dataset carries the particle mass, so the reader sees the same power",
     ),
 )
 class Markers:
@@ -108,6 +112,9 @@ class Markers:
         power: ``(N,)`` in W.
         state: ``(N,)`` index into ``states``.
         states: The charge-state names.
+        beamlet: ``(N,)`` the index of the beamlet (the aperture of the grid) each
+            marker comes from, or None when the beam is one beamlet. It follows the
+            markers through the beamline and into `to_dataset`.
     """
 
     position: np.ndarray
@@ -115,6 +122,7 @@ class Markers:
     power: np.ndarray
     state: np.ndarray
     states: tuple[str, ...] = ("-", "0", "+")
+    beamlet: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         """Check the shapes."""
@@ -128,19 +136,28 @@ class Markers:
             raise ValueError("position and velocity need the same number of markers")
         if num and (self.state.min() < 0 or self.state.max() >= len(self.states)):
             raise ValueError("state must index states")
+        if self.beamlet is not None:
+            self.beamlet = np.broadcast_to(
+                np.asarray(self.beamlet, dtype=np.int64), (num,)
+            ).copy()
 
     @staticmethod
     def concatenate(parts: Sequence[Markers]) -> Markers:
-        """The markers of all ``parts``, which share their states."""
+        """The markers of all ``parts``, which share their states.
+
+        The beamlet indices are kept when every part has them.
+        """
         states = {p.states for p in parts}
         if len(states) != 1:
             raise ValueError("the markers to join need the same states")
+        beamlets = [p.beamlet for p in parts]
         return Markers(
             np.hstack([p.position for p in parts]),
             np.hstack([p.velocity for p in parts]),
             np.concatenate([p.power for p in parts]),
             np.concatenate([p.state for p in parts]),
             states.pop(),
+            None if any(b is None for b in beamlets) else np.concatenate(beamlets),  # type: ignore[arg-type]
         )
 
     def subset(self, index: np.ndarray | slice) -> Markers:
@@ -151,6 +168,7 @@ class Markers:
             self.power[index],
             self.state[index],
             self.states,
+            None if self.beamlet is None else self.beamlet[index],
         )
 
     @property
@@ -210,63 +228,52 @@ class Markers:
             np.average((slope - mean[:, None]) ** 2, axis=1, weights=self.power)
         )
 
-    def placed(
-        self,
-        origin: Sequence[float],
-        direction: Sequence[float],
-        up: Sequence[float] = (0.0, 0.0, 1.0),
-        x: float = 0.0,
-    ) -> Markers:
+    def placed(self, placement: Placement) -> Markers:
         """The markers in another frame, e.g. the tokamak's.
 
-        The beamline frame has ``x`` along the beam and ``z`` up; its point ``(x, 0, 0)``
-        goes to ``origin``, its ``x`` axis to ``direction`` and its ``z`` axis to the part
-        of ``up`` normal to ``direction`` (``y`` completes the right-handed frame).
+        The beamline frame has ``x`` along the beam and ``z`` up; ``placement``
+        (`takeout.Placement`) takes its point ``(axis_point, 0, 0)`` to the
+        ``origin``, its ``x`` axis to the ``direction`` and its ``z`` axis to the
+        part of ``up`` normal to the direction (``y`` completes the right-handed
+        frame).
         """
-        ex = np.asarray(direction, dtype=float)
-        ex = ex / np.linalg.norm(ex)
-        ez = np.asarray(up, dtype=float)
-        ez = ez - (ez @ ex) * ex
-        norm = np.linalg.norm(ez)
-        if norm < 1e-12:
-            raise ValueError("up must not be along the direction")
-        ez = ez / norm
-        rotation = np.column_stack([ex, np.cross(ez, ex), ez])
-        shift = np.asarray(origin, dtype=float)[:, None]
-        offset = self.position - np.array([x, 0.0, 0.0])[:, None]
         return Markers(
-            rotation @ offset + shift,
-            rotation @ self.velocity,
+            placement.points_to_machine(self.position),
+            placement.vectors_to_machine(self.velocity),
             self.power,
             self.state,
             self.states,
+            self.beamlet,
         )
 
-    def to_dataset(self, mass: float) -> xr.Dataset:
-        """The markers as a dataset, with ``weight`` the particles per second.
+    def to_dataset(self, mass: float, placement: Placement | None = None) -> xr.Dataset:
+        """The markers in takeout's beam-marker layout (`takeout.beam_markers`).
 
-        ``mass`` (kg) is that of the beam particles; the weight is the power over the
-        kinetic energy. freeofcharge reads the neutrals
-        (``freeofcharge.NeutralBeam.from_dataset``).
+        ``mass`` (kg) is that of the beam particles; ``weight`` is the particles
+        per second, the power over the kinetic energy, and the dataset carries the
+        mass, the charge ``state`` of every marker and its ``beamlet`` if known.
+        With a ``placement`` the markers (in the beamline frame) are written in
+        the machine's frame, the placement in the attributes. freeofcharge reads
+        the neutrals (``freeofcharge.NeutralBeam.from_dataset``).
         """
         energy = 0.5 * mass * np.sum(self.velocity**2, axis=0)
-        component = ("component", ["x", "y", "z"])
-        return xr.Dataset(
-            {
-                "position": (("component", "marker"), self.position, {"units": "m"}),
-                "velocity": (("component", "marker"), self.velocity, {"units": "m/s"}),
-                "power": ("marker", self.power, {"units": "W"}),
-                "weight": ("marker", self.power / energy, {"units": "1/s"}),
-                "state": ("marker", np.array(self.states)[self.state]),
-            },
-            coords={"component": component[1]},
-            attrs={"mass": mass, "states": list(self.states)},
+        return beam_markers(
+            self.position,
+            self.velocity,
+            self.power / energy,
+            mass=mass,
+            state=np.array(self.states)[self.state],
+            states=self.states,
+            beamlet=self.beamlet,
+            placement=placement,
+            source="beamtracer",
         )
 
     @classmethod
     def from_dataset(cls, dataset: xr.Dataset) -> Markers:
-        """The markers of `to_dataset`."""
-        states = tuple(dataset.attrs["states"])
+        """The markers of a dataset in takeout's beam-marker layout, in its frame."""
+        check_beam_markers(dataset)
+        states = tuple(str(s) for s in dataset.attrs["states"])
         index = {s: k for k, s in enumerate(states)}
         return cls(
             dataset.position.values,
@@ -274,6 +281,7 @@ class Markers:
             dataset.power.values,
             np.array([index[str(s)] for s in dataset.state.values], dtype=int),
             states,
+            dataset.beamlet.values if "beamlet" in dataset else None,
         )
 
     def drift_to(self, x: float) -> Markers:
@@ -285,6 +293,7 @@ class Markers:
             self.power,
             self.state,
             self.states,
+            self.beamlet,
         )
 
     def __len__(self) -> int:
@@ -448,6 +457,7 @@ def _rotation_from_x(direction: np.ndarray) -> np.ndarray:
         r"$K$ the cross-product matrix of the unit rotation axis $\hat{\mathbf x} \times \hat{\mathbf d}$ (Rodrigues); the identity below a sine of $10^{-15}$",
         r"an aperture carries the power of its beamlet's markers $p_n$, unless a power $P_i$ is given for it; a flat grid has $f = \infty$; $\bar x$ the mean $x$ of the beamlet's markers",
         r"the beamlets do not act on each other: every aperture's beamlet is placed as it is",
+        r"the markers of aperture $k$ carry the beamlet index $k$ (`Markers.beamlet`), the order of `centres`",
     ),
 )
 class ApertureGrid:
@@ -520,6 +530,9 @@ class ApertureGrid:
     ) -> list[Markers]:
         """The beamlet of every aperture, at its centre and turned to its aim.
 
+        The markers of aperture ``k`` (the order of ``centres``) get the beamlet
+        index ``k`` (`Markers.beamlet`).
+
         Args:
             beamlet: The beamlet about the ``x`` axis: one `Markers` copied to every
                 aperture, one per aperture (in the order of ``centres``), or a
@@ -550,11 +563,14 @@ class ApertureGrid:
                 raise ValueError("a beamlet without power cannot be scaled to a power")
             scale = np.divide(power, total, out=np.zeros(count), where=total > 0.0)
         placed = []
-        for one, centre, slope, factor in zip(
-            own, self.centres.T, self.slopes.T, scale, strict=True
+        for index, (one, centre, slope, factor) in enumerate(
+            zip(own, self.centres.T, self.slopes.T, scale, strict=True)
         ):
             if factor == 0.0 or len(one) == 0:
-                placed.append(one.subset(slice(0, 0)))
+                empty = one.subset(slice(0, 0))
+                placed.append(
+                    dataclasses.replace(empty, beamlet=np.zeros(0, dtype=np.int64))
+                )
                 continue
             origin = np.array([one.position[0].mean(), 0.0, 0.0])[:, None]
             rotation = _rotation_from_x(np.array([1.0, slope[0], slope[1]]))
@@ -566,6 +582,7 @@ class ApertureGrid:
                     factor * one.power,
                     one.state,
                     one.states,
+                    np.full(len(one), index),
                 )
             )
         return placed
@@ -794,7 +811,14 @@ class Duct:
         passed = ~reionized & (index < 0)
         stop = np.where(reionized, born, first)
         point = start + (end - start) * stop
-        moved = Markers(point, markers.velocity, markers.power, state, markers.states)
+        moved = Markers(
+            point,
+            markers.velocity,
+            markers.power,
+            state,
+            markers.states,
+            markers.beamlet,
+        )
         return DuctResult(
             port=moved.subset(passed),
             wall=moved.subset(walled),
@@ -1083,7 +1107,9 @@ class FieldRegion:
         # every marker keeps its particles per second: its power follows its energy
         start = np.sum(markers.velocity**2, axis=0)
         gain = np.sum(v**2, axis=0) / np.where(start > 0.0, start, 1.0)
-        moved = Markers(x, v, markers.power * gain, markers.state, markers.states)
+        moved = Markers(
+            x, v, markers.power * gain, markers.state, markers.states, markers.beamlet
+        )
         walled = outcome >= 0
         return RegionResult(
             exit=moved.subset(outcome == -1),
