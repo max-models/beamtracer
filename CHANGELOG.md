@@ -37,6 +37,9 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   gives the aperture offsets that cancel the kicks.
 - `beamlet_markers_3d`: the markers of a beamlet traced in 3D, mirrored at the symmetry
   planes of its domain.
+- The example "Aperture group": one 3D run of a group of 5 × 14 apertures, every beamlet
+  lit: the trajectories through both grids, every beamlet at the exit, and the edge
+  beamlets' kicks against the neighbour kernel's sums.
 - The example "Whole grid": a 5 × 14 grid under a tilted source, its maps of current, angle
   and kicks, the offsets that cancel them, and its calorimeter footprint against the copied
   grid.

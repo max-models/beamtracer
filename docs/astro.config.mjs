@@ -130,6 +130,7 @@ export default defineDocs({
 				{ label: 'Neighbouring beamlets', slug: 'examples/neighbours' },
 				{ label: 'Superposition check', slug: 'examples/superposition' },
 				{ label: 'Whole grid', slug: 'examples/whole-grid' },
+				{ label: 'Aperture group', slug: 'examples/aperture-group' },
 				{ label: 'Dump', slug: 'examples/beamline-dump' },
 				{ label: 'Duct', slug: 'examples/beamline-duct' },
 				{ label: 'Calorimeter', slug: 'examples/beamline-calorimeter' },
