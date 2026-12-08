@@ -33,8 +33,13 @@ Each step is an example with its figures:
    and `divergence_from_widths` infer the beam's width and divergence as the experiments do.
 5. **[The whole beamline](/beamtracer/examples/beamline/)** puts the pieces in a row and adds
    up where the power went (`beamline_summary`); the neutrals at the port are written out as
-   a dataset, in the tokamak's frame, for the deposition in the plasma
-   ([freeofcharge](https://max-models.github.io/freeofcharge/)).
+   a dataset in takeout's beam-marker layout (`Markers.to_dataset`), each with the index of
+   its beamlet, in the beamline's frame or placed in the tokamak's with a
+   `takeout.Placement`, for the deposition in the plasma
+   ([freeofcharge](https://max-models.github.io/freeofcharge/)). freeofcharge's
+   `stray_field_map` gives the tokamak's field back through the same placement, as the field
+   map of a `FieldRegion`, and its `freeofcharge.beamline` joins the beamline and the plasma
+   into one problem for the [design optimisation](/beamtracer/optimisation/).
 
 The free path of a neutral in the duct gas:
 

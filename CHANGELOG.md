@@ -7,6 +7,15 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The markers at the port follow takeout's beam-marker layout: `Markers.to_dataset(mass,
+  placement=None)` writes it with `takeout.beam_markers` (the weights in particles per
+  second, `Conventions`, the frame and the placement as attributes) and `Markers.from_dataset`
+  checks it on reading. `Markers.placed` takes a `takeout.Placement` (origin, direction, up
+  and the point of the axis that goes to the origin) instead of `origin`, `direction`, `up`
+  and `x`; picnic and freeofcharge use the same object.
+- `Markers` carry the index of their beamlet (`Markers.beamlet`, set by
+  `ApertureGrid.markers`) through `subset`, `concatenate`, `drift_to`, `Duct.trace` and
+  `FieldRegion.trace` into the dataset.
 - The docs are organised by the kind of simulation: beam optics, charge changes, the beamline
   and design optimisation, each with an overview of its model, its examples (notebooks and
   scripts alike) and the method-card pages of its equations; the separate Model, Examples and

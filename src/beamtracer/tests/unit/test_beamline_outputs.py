@@ -5,6 +5,7 @@ import pytest
 from plasmacoll import ChargeStateTransitions
 from scipy import constants
 from simgeometry import Cuboid, SlantedTube
+from takeout import FormatError, Placement, validate_beam_markers
 
 from beamtracer.beamline import (
     ApertureGrid,
@@ -73,20 +74,55 @@ def test_the_dataset_round_trip():
     energy = 0.5 * MASS * np.sum(beam.velocity**2, axis=0)
     assert np.allclose(data.weight.values * energy, beam.power)
     assert list(data.state.values[:11]) == ["+"] * 10 + ["0"]
+    assert validate_beam_markers(data) == []
+    assert data.attrs["mass"] == MASS and data.attrs["source"] == "beamtracer"
+    assert data.attrs["frame"] == "beamline" and "beamlet" not in data
+    assert np.allclose(data.power.values, beam.power, rtol=1e-14)
     back = Markers.from_dataset(data)
     assert np.array_equal(back.position, beam.position)
     assert np.array_equal(back.state, beam.state)
-    assert back.states == beam.states
+    assert back.states == beam.states and back.beamlet is None
+    with pytest.raises(FormatError, match="Conventions"):
+        Markers.from_dataset(data.assign_attrs(Conventions="other"))
+
+
+def test_the_beamlet_index_follows_the_markers_through_the_beamline():
+    beamlet = gaussian_beam(40, power=1e3, speed=SPEED, width=1e-3, divergence=5e-3)
+    grid = ApertureGrid.regular(2, 3, (0.02, 0.03))
+    beam = grid.markers(beamlet)
+    assert np.array_equal(beam.beamlet, np.repeat(np.arange(6), 40))
+    # the markers of beamlet k sit about the centre of aperture k
+    for k in range(6):
+        centre = beam.position[1:, beam.beamlet == k].mean(axis=1)
+        assert np.allclose(centre, grid.centres[:, k], atol=1e-3)
+    # a wall takes one side of the beam: the index says which beamlets it stops
+    wall = Cuboid((0.5, 0.515, 0.0), (1.0, 1.0, 2.0))
+    duct = Duct([wall], port=1.0).trace(beam)
+    assert set(duct.wall.beamlet) == {2, 5}
+    assert set(duct.port.beamlet) == {0, 1, 3, 4}
+    region = FieldRegion([], exit=0.5, mass=MASS, step=0.05).trace(beam)
+    assert np.array_equal(region.exit.beamlet, beam.beamlet)
+    assert np.array_equal(beam.drift_to(0.3).subset(slice(40, 80)).beamlet, [1] * 40)
+    joined = Markers.concatenate([duct.port, duct.wall])
+    assert np.array_equal(np.bincount(joined.beamlet), [40] * 6)
+    assert Markers.concatenate([duct.port, beamlet]).beamlet is None
+    # into the dataset, and back
+    data = duct.port.to_dataset(MASS)
+    assert np.array_equal(data.beamlet.values, duct.port.beamlet)
+    assert np.array_equal(Markers.from_dataset(data).beamlet, duct.port.beamlet)
 
 
 def test_placing_the_beam_in_the_tokamak_frame():
     beam = gaussian_beam(50, power=1.0, speed=SPEED, width=0.01, divergence=0.01)
     beam = beam.drift_to(2.0)
     direction = np.array([-1.0, 1.0, 0.0]) / np.sqrt(2)
-    placed = beam.placed((5.0, -3.0, 0.2), direction, x=2.0)
+    placement = Placement((5.0, -3.0, 0.2), direction, axis_point=2.0)
+    placed = beam.placed(placement)
     # the axis point goes to the origin, the axis to the direction, z stays up
     on_axis = Markers(np.array([[2.0], [0.0], [0.0]]), [[SPEED], [0], [0]], 1.0, 1)
-    moved = on_axis.placed((5.0, -3.0, 0.2), direction, up=(0.0, 0.1, 1.0), x=2.0)
+    moved = on_axis.placed(
+        Placement((5.0, -3.0, 0.2), direction, up=(0.0, 0.1, 1.0), axis_point=2.0)
+    )
     assert np.allclose(moved.position[:, 0], [5.0, -3.0, 0.2])
     assert np.allclose(moved.velocity[:, 0], SPEED * direction)
     assert np.allclose(placed.position[2] - 0.2, beam.position[2])
@@ -94,8 +130,13 @@ def test_placing_the_beam_in_the_tokamak_frame():
     assert np.allclose(
         np.linalg.norm(placed.velocity, axis=0), np.linalg.norm(beam.velocity, axis=0)
     )
-    with pytest.raises(ValueError, match="up"):
-        beam.placed((0, 0, 0), (0, 0, 1))
+    # the dataset of placed markers: the machine frame, with the placement
+    data = beam.to_dataset(MASS, placement)
+    assert data.attrs["frame"] == "machine"
+    assert np.allclose(data.position.values, placed.position)
+    assert np.allclose(data.velocity.values, placed.velocity)
+    back = Placement.from_attrs(data.attrs)
+    assert np.allclose(back.points_to_beamline(data.position.values), beam.position)
     with pytest.raises(ValueError, match="same states"):
         Markers.concatenate(
             [beam, Markers(np.zeros((3, 1)), np.ones((3, 1)), 1.0, 0, ("a",))]
