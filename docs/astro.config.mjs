@@ -31,6 +31,9 @@ export default defineDocs({
 			'beamtracer.solver.fragmentation': 'Fragmentation',
 			'beamtracer.neutralizer': 'Neutralizer',
 			'beamtracer.beamline': 'Beamline',
+			'beamtracer.apertures': 'Apertures',
+			'beamtracer.steering': 'Steering',
+			'beamtracer.config': 'Imposed fields',
 			'beamtracer.optimization.design': 'Designs',
 			'beamtracer.optimization.search': 'Optimiser',
 			'beamtracer.optimization.einzel': 'Einzel lens',
@@ -120,6 +123,8 @@ export default defineDocs({
 			items: [
 				{ label: 'Overview', slug: 'beamline' },
 				{ label: 'Grid', slug: 'examples/beamline-grid' },
+				{ label: 'Beamlet library', slug: 'examples/beamlet-library' },
+				{ label: 'Steering', slug: 'examples/steering' },
 				{ label: 'Dump', slug: 'examples/beamline-dump' },
 				{ label: 'Duct', slug: 'examples/beamline-duct' },
 				{ label: 'Calorimeter', slug: 'examples/beamline-calorimeter' },
@@ -127,7 +132,12 @@ export default defineDocs({
 				{
 					label: 'Equations',
 					collapsed: true,
-					items: [{ label: 'Beamline', link: '/numerics/beamline/' }],
+					items: [
+						{ label: 'Beamline', link: '/numerics/beamline/' },
+						{ label: 'Apertures', link: '/numerics/apertures/' },
+						{ label: 'Steering', link: '/numerics/steering/' },
+						{ label: 'Imposed fields', link: '/numerics/config/' },
+					],
 				},
 			],
 		},

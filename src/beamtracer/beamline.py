@@ -3,8 +3,9 @@
 The beam leaves the traced region (`beamtracer.model.BeamOptics`, the
 neutralizer) as `Markers`: points in 3D with a velocity, a power and a charge
 state. `beamlet_markers` makes them from a beamlet traced in 2D, and
-`ApertureGrid` copies the beamlet to every aperture of the grid with its aim. Beyond it no field acts on the neutrals, so they move on straight lines and
-no mesh is needed: `Duct` intersects each line with the walls, given as
+`ApertureGrid` places a beamlet at every aperture of the grid with its aim: a copy of
+one beamlet, or a beamlet and a power of its own for each aperture. Beyond it no field
+acts on the neutrals, so they move on straight lines and no mesh is needed: `Duct` intersects each line with the walls, given as
 simgeometry shapes (`simgeometry.crossings.crossings`), and stops it at the
 first wall it enters or at the port, the plane ``x = port``. The beam moves along
 ``+x``.
@@ -44,7 +45,7 @@ astropy parses too (``"5 mm"``, ``2 * u.mrad``), converted with `plasmacoll.unit
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -450,19 +451,23 @@ def _rotation_from_x(direction: np.ndarray) -> np.ndarray:
         "slopes": r"\mathbf s = -\frac{\mathbf c}{\mathbf f} + \mathbf s_\mathrm{steer}, \qquad \mathbf c = (c_y, c_z), \ \mathbf f = (f_y, f_z)",
         "rotation": r"R = I + \sin\vartheta\, K + (1 - \cos\vartheta)\, K^2, \qquad R\, \hat{\mathbf x} = \frac{(1, s_y, s_z)}{|(1, s_y, s_z)|}",
         "copy": r"\mathbf x' = R\, (\mathbf x - \bar x \hat{\mathbf x}) + (\bar x, c_y, c_z)",
+        "power": r"p_n \leftarrow p_n \frac{P_i}{\sum_n p_n} \quad \text{(aperture } i \text{ given the power } P_i)",
     },
     assumptions=(
         r"$K$ the cross-product matrix of the unit rotation axis $\hat{\mathbf x} \times \hat{\mathbf d}$ (Rodrigues); the identity below a sine of $10^{-15}$",
-        r"every aperture carries the whole beamlet power; a flat grid has $f = \infty$; $\bar x$ the mean $x$ of the beamlet's markers",
+        r"an aperture carries the power of its beamlet's markers $p_n$, unless a power $P_i$ is given for it; a flat grid has $f = \infty$; $\bar x$ the mean $x$ of the beamlet's markers",
+        r"the beamlets do not act on each other: every aperture's beamlet is placed as it is",
         r"the markers of aperture $k$ carry the beamlet index $k$ (`Markers.beamlet`), the order of `centres`",
     ),
 )
 class ApertureGrid:
-    """The apertures of an accelerator grid, each emitting a copy of one beamlet.
+    """The apertures of an accelerator grid, each emitting a beamlet.
 
-    The beamlet is traced about the ``x`` axis; `markers` copies it to every
-    aperture centre, turned to the aperture's aim. The grid lies in the plane of the
-    beamlet's markers.
+    A beamlet is traced about the ``x`` axis; `beamlets` moves it to its aperture's
+    centre, turned to the aperture's aim, and `markers` joins the beamlets of all
+    apertures. Every aperture emits a copy of one beamlet, or a beamlet of its own
+    (an uneven source, a library of beamlets), with its own power if one is given.
+    The grid lies in the plane of the beamlet's markers.
 
     Attributes:
         centres: ``(2, M)`` the apertures' ``(y, z)`` (m).
@@ -518,29 +523,77 @@ class ApertureGrid:
         assert self.steering is not None
         return -self.centres / f + self.steering
 
-    def markers(self, beamlet: Markers) -> Markers:
-        """The whole beam: ``beamlet`` (about the ``x`` axis) copied to every aperture.
+    def beamlets(
+        self,
+        beamlet: Markers | Sequence[Markers] | Callable[[int], Markers],
+        power: Any = None,
+    ) -> list[Markers]:
+        """The beamlet of every aperture, at its centre and turned to its aim.
 
         The markers of aperture ``k`` (the order of ``centres``) get the beamlet
-        index ``k``.
+        index ``k`` (`Markers.beamlet`).
+
+        Args:
+            beamlet: The beamlet about the ``x`` axis: one `Markers` copied to every
+                aperture, one per aperture (in the order of ``centres``), or a
+                function of the aperture's index giving its `Markers`.
+            power: ``(M,)`` the power of each aperture's beamlet (W, or a Quantity);
+                its markers are scaled to it. ``None`` keeps each beamlet's own
+                power. An aperture with zero power emits no markers.
         """
-        origin = np.array([beamlet.position[0].mean(), 0.0, 0.0])[:, None]
-        offset = beamlet.position - origin
-        positions, velocities = [], []
-        for centre, slope in zip(self.centres.T, self.slopes.T, strict=True):
+        count = len(self)
+        if isinstance(beamlet, Markers):
+            own = [beamlet] * count
+        elif callable(beamlet):
+            own = [beamlet(index) for index in range(count)]
+        else:
+            own = list(beamlet)
+        if len(own) != count:
+            raise ValueError(f"{len(own)} beamlets for {count} apertures")
+        if power is None:
+            scale = np.ones(count)
+        else:
+            power = np.asarray(to_unit(power, "W", "power"), dtype=float)
+            if power.shape != (count,):
+                raise ValueError(f"power needs one value for each of {count} apertures")
+            if np.any(power < 0.0):
+                raise ValueError("an aperture's power cannot be negative")
+            total = np.array([one.total_power for one in own])
+            if np.any((power > 0.0) & (total <= 0.0)):
+                raise ValueError("a beamlet without power cannot be scaled to a power")
+            scale = np.divide(power, total, out=np.zeros(count), where=total > 0.0)
+        placed = []
+        for index, (one, centre, slope, factor) in enumerate(
+            zip(own, self.centres.T, self.slopes.T, scale, strict=True)
+        ):
+            if factor == 0.0 or len(one) == 0:
+                empty = one.subset(slice(0, 0))
+                placed.append(
+                    dataclasses.replace(empty, beamlet=np.zeros(0, dtype=np.int64))
+                )
+                continue
+            origin = np.array([one.position[0].mean(), 0.0, 0.0])[:, None]
             rotation = _rotation_from_x(np.array([1.0, slope[0], slope[1]]))
             shift = origin + np.array([0.0, centre[0], centre[1]])[:, None]
-            positions.append(rotation @ offset + shift)
-            velocities.append(rotation @ beamlet.velocity)
-        count = len(self)
-        return Markers(
-            np.hstack(positions),
-            np.hstack(velocities),
-            np.tile(beamlet.power, count),
-            np.tile(beamlet.state, count),
-            beamlet.states,
-            np.repeat(np.arange(count), len(beamlet)),
-        )
+            placed.append(
+                Markers(
+                    rotation @ (one.position - origin) + shift,
+                    rotation @ one.velocity,
+                    factor * one.power,
+                    one.state,
+                    one.states,
+                    np.full(len(one), index),
+                )
+            )
+        return placed
+
+    def markers(
+        self,
+        beamlet: Markers | Sequence[Markers] | Callable[[int], Markers],
+        power: Any = None,
+    ) -> Markers:
+        """The whole beam: the `beamlets` of all apertures, in the order of ``centres``."""
+        return Markers.concatenate(self.beamlets(beamlet, power))
 
     def __len__(self) -> int:
         """The number of apertures."""

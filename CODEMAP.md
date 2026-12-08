@@ -19,6 +19,8 @@ src/beamtracer/
   config.py            BeamOpticsConfig and its sections (beams, plasma, solenoids, ...)
   sections.py          grid, field walls, electrodes (shared config-file form with picnic)
   beamline.py          after the accelerator: Markers, ApertureGrid, Duct, FieldRegion, Calorimeter
+  apertures.py         the whole grid: SourceMap (the state of every aperture), BeamletLibrary
+  steering.py          steering_response, SteeringResponse: a beamlet's centroid kick per perturbation
   neutralizer.py       NeutralizerChannel: BeamOptics coupled to carafe's neutralizer global model
   electrospray.py      emitter tips: exact hyperboloid field, apex emission, emitter diagnostics
   _profiling.py        the scope-profiler tag "beamtracer"
@@ -75,6 +77,10 @@ scripts/check_pypi_dependencies.py   CI check that main uses PyPI dependencies o
 | `vlasov_iterate`, `VlasovState`, `AndersonMixer` | `solver/vlasov.py` | The self-consistent loop and its last state. |
 | `ChargeChanging`, `ChargeTallies`, `AxialProfile`, `conductance_profile` | `solver/charge_changing.py` | Charge-state changes along trajectories from `plasmacoll.ChargeStateTransitions`; gas profiles along x. |
 | `Fragmentation`, `NeutralFragments`, `fly` | `solver/fragmentation.py` | Decay in flight with stratified (noise-free) sampling; neutrals flown straight after the trace. |
+| `UniformField` | `config.py` | A uniform E and/or B in a box of a 3D grid, weighted by each cell's share of the box; E added to the staggered edges of every patch (`BeamTracer3D.imposed_electric`, `BeamOptics._imposed_edges`), B to the magnetic nodes. |
+| `steering_response`, `SteeringResponse`, `plane_centroid` | `steering.py` | The derivatives of a beamlet's exit centroid by named perturbations, by central differences of `BeamOptics` runs. |
+| `SourceMap` | `apertures.py` | The state of every aperture of an `ApertureGrid` from fields over the grid (cell averages), and its current. |
+| `BeamletLibrary`, `beamlet_moments` | `apertures.py` | Beamlets traced on a tensor grid of states, interpolated: moments multilinearly, the nearest point's markers mapped onto them; `to_dataset`/`from_dataset`. |
 | `BeamMoments`, `plane_moments`, `mismatch` | `solver/diagnostics.py` | Current-weighted moments at a plane. |
 | `NeutralizerChannel`, `TracedNeutralizer` | `neutralizer.py` | Fixed-point iteration between a traced channel and carafe's `Neutralizer` (`solve()`). |
 | `Markers`, `ApertureGrid`, `Duct`, `FieldRegion`, `Calorimeter`, `beamline_summary` | `beamline.py` | 3D markers after the accelerator; straight-line duct with reionization; Boris push in static fields (residual-ion dump, stray field); calorimeter power maps and fits. |
@@ -140,7 +146,8 @@ every rank all plane crossings, statuses and trajectories. No GPU path in the so
 channel (`NeutralizerChannel.beam_config`), traces it with charge-state fractions, feeds the
 path-integrated fractions to carafe's global model, and iterates (`solve`). `beamline.py`
 starts where tracing ends: `beamlet_markers` turns a 2D beamlet into 3D `Markers`,
-`ApertureGrid.markers` copies it to every aperture, `FieldRegion.trace` and `Duct.trace`
+`ApertureGrid.markers` copies it to every aperture (or places a beamlet and a power of its
+own at each: `ApertureGrid.beamlets`), `FieldRegion.trace` and `Duct.trace`
 move them on, `Calorimeter.measure` records the power map.
 
 **Optimisation.** `Problem.evaluate` (`optimization/design.py`) builds a configuration from
@@ -226,7 +233,8 @@ designs from the `Record` and the others serially or in a `WorkerPool`.
 - Node spacing must be equal on all axes, except a graded x axis (`GridParams.x_spacing`);
   kernels locate points by the uniform logical coordinate (`IonOpticsMesh.logical_x`).
 - 3D grids do not take charge changes, fragmentation, emission or `symmetry_plane`
-  (use `symmetry_planes=["y_min", "z_min"]`), nor an imposed electric field map;
+  (use `symmetry_planes=["y_min", "z_min"]`), nor an imposed electric field map (a
+  uniform E in boxes they do take: `uniform_fields`);
   `surface_fields` is 2D only.
 - The compiled 2D tracer applies only to the solved E alone; anything else silently uses the
   slower NumPy tracer unless `compiled=True` is forced (then it raises).

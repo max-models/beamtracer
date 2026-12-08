@@ -293,8 +293,11 @@ class BeamOptics:
         mesh = self.mesh
         axial = self.axial_magnetic_field
         field_map = self.field_map
-        if axial is None and (
-            field_map is None or not field_map.components("magnetic")
+        uniform = [box for box in self.config.uniform_fields if any(box.magnetic)]
+        if (
+            axial is None
+            and (field_map is None or not field_map.components("magnetic"))
+            and not uniform
         ):
             return None
         assert isinstance(mesh, IonOpticsMesh3D)
@@ -309,7 +312,33 @@ class BeamOptics:
             b[2] += (br.reshape(mesh.shape) * z / safe) * (r > 0.0)
         if field_map is not None and field_map.components("magnetic"):
             b += np.moveaxis(field_map.evaluate((x, y, z), "magnetic"), -1, 0)
+        for box in uniform:
+            b += np.multiply.outer(box.magnetic, box.share((x, y, z), mesh.h))
         return b
+
+    def _imposed_edges(self, mesh: Any) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """The uniform fields' E on the edges of ``mesh``, as `StaggeredElectricField3D` holds it.
+
+        ``E_x`` on the edges along ``x`` at ``x_0 + (i - 1/2) h``, ``(nx + 1, ny, nz)``, and
+        alike for ``E_y`` and ``E_z``.
+        """
+        h = float(mesh.h)
+        shape = tuple(int(n) for n in mesh.shape)
+        edges = []
+        for axis in range(3):
+            axes = []
+            for a in range(3):
+                if a == axis:
+                    axes.append(mesh.origin[a] + h * (np.arange(shape[a] + 1) - 0.5))
+                else:
+                    axes.append(mesh.origin[a] + h * np.arange(shape[a]))
+            points = np.meshgrid(*axes, indexing="ij")
+            edge = np.zeros(points[0].shape)
+            for box in self.config.uniform_fields:
+                if box.electric[axis]:
+                    edge += box.electric[axis] * box.share(points, h)
+            edges.append(edge)
+        return edges[0], edges[1], edges[2]
 
     def __init__(
         self,
@@ -418,6 +447,8 @@ class BeamOptics:
                 planes=config.diagnostic_planes,
                 save_trajectories=config.save_trajectories,
             )
+            if any(any(box.electric) for box in config.uniform_fields):
+                self.tracer.imposed_electric = self._imposed_edges
             return
         self.mesh = IonOpticsMesh(
             shape=grid.num_gridpoints,

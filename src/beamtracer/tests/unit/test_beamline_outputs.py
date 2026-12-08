@@ -95,6 +95,9 @@ def test_the_beamlet_index_follows_the_markers_through_the_beamline():
     for k in range(6):
         centre = beam.position[1:, beam.beamlet == k].mean(axis=1)
         assert np.allclose(centre, grid.centres[:, k], atol=1e-3)
+    # apertures without power emit nothing, the others keep their index
+    dark = grid.markers(beamlet, power=[1e3, 0.0, 1e3, 1e3, 0.0, 1e3])
+    assert np.array_equal(np.unique(dark.beamlet), [0, 2, 3, 5])
     # a wall takes one side of the beam: the index says which beamlets it stops
     wall = Cuboid((0.5, 0.515, 0.0), (1.0, 1.0, 2.0))
     duct = Duct([wall], port=1.0).trace(beam)

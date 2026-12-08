@@ -28,6 +28,7 @@ from beamtracer.config import (
     RefinementParams,
     Solenoid,
     SpaceChargeCompensation,
+    UniformField,
 )
 from beamtracer.model import BeamOptics
 from beamtracer.sections import (
@@ -69,5 +70,6 @@ __all__ = [
     "AdaptiveRefinementParams",
     "RefinementParams",
     "SpaceChargeCompensation",
+    "UniformField",
     "SymbolicSpaceFunction",
 ]
