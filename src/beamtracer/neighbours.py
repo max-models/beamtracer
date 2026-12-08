@@ -212,7 +212,9 @@ class NeighbourKernel:
             inside, table[:, np.clip(dm + r, 0, 2 * r), np.clip(dn + r, 0, 2 * r)], 0.0
         )
 
-    def kicks(self, grid: ApertureGrid, currents: Sequence[float]) -> np.ndarray:
+    def kicks(
+        self, grid: ApertureGrid, currents: Sequence[float] | np.ndarray
+    ) -> np.ndarray:
         """``(4, M)`` the centroid change of every aperture's beamlet by its neighbours.
 
         ``currents`` ``(M,)`` the current of each aperture's beamlet (A), e.g. from

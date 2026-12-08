@@ -71,6 +71,7 @@ __all__ = [
     "Markers",
     "RegionResult",
     "beamlet_markers",
+    "beamlet_markers_3d",
     "beamline_summary",
     "box_field",
     "divergence_from_widths",
@@ -350,6 +351,31 @@ def gaussian_beam(
     )
 
 
+def _crossings(
+    hits: PlaneHits,
+    mass: Any,
+    charge: float,
+    states: tuple[str, ...],
+    state: str,
+    species: int | None,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """The forward crossings: points, velocities, powers and the shares of the states."""
+    keep = hits.direction > 0
+    if species is not None:
+        keep &= hits.species == species
+    point, speed = hits.point[:, keep], hits.velocity[:, keep]
+    speed2 = np.sum(speed**2, axis=0)
+    power = hits.current[keep] / (charge * constants.e) * 0.5 * mass * speed2
+    if hits.fractions is None:
+        share = np.zeros((len(states), power.size))
+        share[states.index(state)] = 1.0
+    else:
+        share = np.asarray(hits.fractions, dtype=float)[:, keep]
+        if share.shape[0] != len(states):
+            raise ValueError("the fractions need one row per state")
+    return point, speed, power, share
+
+
 @method(
     equations={
         "power": r"P = \frac{I}{z e} \cdot \tfrac12 m v^2 \ \text{(cylindrical)}, \qquad P = \frac{I}{z e} \cdot \tfrac12 m v^2\, \ell \ \text{(planar, slit length } \ell)",
@@ -397,22 +423,9 @@ def beamlet_markers(
         raise ValueError("a planar beamlet needs the slit_length")
     states = tuple(states)
     rng = np.random.default_rng(seed)
-    keep = hits.direction > 0
-    if species is not None:
-        keep &= hits.species == species
-    point, speed = hits.point[:, keep], hits.velocity[:, keep]
-    speed2 = np.sum(speed**2, axis=0)
-    power = hits.current[keep] / (charge * constants.e) * 0.5 * mass * speed2
+    point, speed, power, share = _crossings(hits, mass, charge, states, state, species)
     if not cylindrical:
         power = power * float(slit_length)  # type: ignore[arg-type]
-    num = power.size
-    if hits.fractions is None:
-        share = np.zeros((len(states), num))
-        share[states.index(state)] = 1.0
-    else:
-        share = np.asarray(hits.fractions, dtype=float)[:, keep]
-        if share.shape[0] != len(states):
-            raise ValueError("the fractions need one row per state")
     # one marker per (trajectory, state) with a share, then the copies
     s_index, t_index = np.nonzero(share > 0.0)
     marker_power = power[t_index] * share[s_index, t_index] / copies
@@ -431,6 +444,63 @@ def beamlet_markers(
     else:
         position[2] = rng.uniform(-0.5, 0.5, t_index.size) * float(slit_length)  # type: ignore[arg-type]
     return Markers(position, velocity, marker_power, s_index, states)
+
+
+@method(
+    equations={
+        "power": r"P = \frac{I}{z e} \cdot \tfrac12 m v^2, \qquad P_s = P\, F_s",
+        "mirror": r"(y, v_y) \to (-y, -v_y) \ \text{and/or} \ (z, v_z) \to (-z, -v_z)",
+    },
+    assumptions=(
+        r"only the forward crossings of the plane, of one beam species if given; $z$ the charge the current counts, in e",
+        r"a beamlet traced in part of its domain by symmetry is mirrored about its axis: each mirror plane doubles the markers, and their power, so the domain's share of the current $I$ becomes the whole beamlet's",
+    ),
+)
+def beamlet_markers_3d(
+    hits: PlaneHits,
+    *,
+    mass: float,
+    charge: float = 1.0,
+    mirror: Sequence[str] = (),
+    states: Sequence[str] = ("-", "0", "+"),
+    state: str = "-",
+    species: int | None = None,
+) -> Markers:
+    """The markers of a beamlet traced in 3D, from its crossings of a plane.
+
+    Each forward crossing becomes a marker per state with a share, carrying its
+    particle current ``I / (charge e)`` times its kinetic energy (``mass`` in kg).
+    ``mirror`` names the symmetry planes (``"y"``, ``"z"``) through the beamlet's axis
+    of a domain traced in part, as ``symmetry_planes=["y_min", "z_min"]`` with the
+    beamlet on the domain's corner: the markers are mirrored there into the whole
+    beamlet. Only the crossings of the beam ``species`` (an index) count if given.
+    """
+    mass = to_unit(mass, "kg", "mass")
+    states = tuple(states)
+    unknown = set(mirror) - {"y", "z"}
+    if unknown:
+        raise ValueError(f"the mirror planes are 'y' and 'z', got {sorted(unknown)}")
+    point, speed, power, share = _crossings(hits, mass, charge, states, state, species)
+    s_index, t_index = np.nonzero(share > 0.0)
+    markers = Markers(
+        point[:, t_index],
+        speed[:, t_index],
+        power[t_index] * share[s_index, t_index],
+        s_index,
+        states,
+    )
+    for axis in sorted(set(mirror)):
+        flip = np.ones((3, 1))
+        flip[{"y": 1, "z": 2}[axis]] = -1.0
+        image = Markers(
+            markers.position * flip,
+            markers.velocity * flip,
+            markers.power,
+            markers.state,
+            states,
+        )
+        markers = Markers.concatenate([markers, image])
+    return markers
 
 
 def _rotation_from_x(direction: np.ndarray) -> np.ndarray:
