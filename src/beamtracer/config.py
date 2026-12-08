@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import numpy as np
+from methodcard import method
 from plasmacoll.units import (
     convert_units,
     dataclass_to_dict,
@@ -482,6 +483,59 @@ class SpaceChargeCompensation:
             raise ValueError(f"fraction must be in [0, 1], got {self.fraction}")
 
 
+@dataclass(frozen=True)
+@method(
+    equations={
+        "box": r"\mathbf F(\mathbf p) = \mathbf F_0 \prod_{a = x, y, z} \frac{\left|[p_a - h/2,\ p_a + h/2] \cap [l_a, u_a]\right|}{h}",
+        "integral": r"\int \mathbf F\, \mathrm d x = \mathbf F_0\, (u_x - l_x) \quad \text{along a line inside the box in } y, z",
+    },
+    assumptions=(
+        r"each node or edge of the mesh, of spacing $h$, takes the field times the share of its cell inside the box; interpolated linearly, the field's integral across the box is then exact for any box, not only one on the nodes",
+        r"a 3D grid only; with a symmetry plane the field must have its symmetry (no $E_y$, $B_x$, $B_z$ at $y_\mathrm{min}$; no $E_z$, $B_x$, $B_y$ at $z_\mathrm{min}$)",
+    ),
+)
+class UniformField:
+    """A uniform E and/or B imposed in a box of a 3D grid, on top of the solved field.
+
+    ``lower`` and ``upper`` are the box's corners ``(x, y, z)`` [m], ``electric`` its
+    field ``(E_x, E_y, E_z)`` [V/m] and ``magnetic`` ``(B_x, B_y, B_z)`` [T]; each takes
+    Quantities or strings too. A weak transverse field in a gap is how a beamlet is
+    steered: by a neighbour's space charge (E) or a magnet (B), see
+    `beamtracer.steering`.
+    """
+
+    lower: tuple[float, float, float] = field(metadata=unit_metadata("m"))
+    upper: tuple[float, float, float] = field(metadata=unit_metadata("m"))
+    electric: tuple[float, float, float] = field(
+        default=(0.0, 0.0, 0.0), metadata=unit_metadata("V/m")
+    )
+    magnetic: tuple[float, float, float] = field(
+        default=(0.0, 0.0, 0.0), metadata=unit_metadata("T")
+    )
+
+    def __post_init__(self) -> None:
+        """Convert the units and check the box."""
+        convert_units(self)
+        for name in ("lower", "upper", "electric", "magnetic"):
+            value = tuple(float(v) for v in np.ravel(getattr(self, name)))
+            if len(value) != 3:
+                raise ValueError(f"{name} needs (x, y, z) components, got {value}")
+            object.__setattr__(self, name, value)
+        if not all(a < b for a, b in zip(self.lower, self.upper, strict=True)):
+            raise ValueError(
+                f"a uniform field's box needs lower < upper, got {self.lower}, {self.upper}"
+            )
+
+    def share(self, points: Sequence[np.ndarray], h: float) -> np.ndarray:
+        """The share of the cell of side ``h`` about each of ``points`` ``(x, y, z)`` in the box."""
+        share = np.ones(np.broadcast_shapes(*(np.shape(p) for p in points)))
+        for p, low, high in zip(points, self.lower, self.upper, strict=True):
+            p = np.asarray(p, dtype=float)
+            overlap = np.minimum(p + 0.5 * h, high) - np.maximum(p - 0.5 * h, low)
+            share = share * np.clip(overlap / h, 0.0, 1.0)
+        return share
+
+
 def beam_from_value(value: Any) -> BeamSpecies | BeamSpecies3D | ParticleBeam:
     """Return a beam from a dataclass or its mapping (its ``type`` tells which).
 
@@ -611,7 +665,8 @@ class BeamOpticsConfig:
     extraction (`NegativeExtractionPlasma`, the negative ions and electrons being
     beams), ``solenoids`` and ``axial_field`` an axisymmetric magnetic field expanded
     off the axis to ``field_order``, ``field_map`` an imposed E and/or B from a field
-    map file (`FieldMapParams`, a path or its mapping), ``compensation`` reduces the beam's space charge in
+    map file (`FieldMapParams`, a path or its mapping), ``uniform_fields`` a uniform E
+    and/or B in boxes of a 3D grid (`UniformField`), ``compensation`` reduces the beam's space charge in
     regions of ``x``. ``charge_changing`` lets the beam change charge state on
     uniform targets (a gas, a plasma), every trajectory carrying the fractions of its
     particles in each state; ``fragmentation`` lets beam ions decay in flight
@@ -668,6 +723,7 @@ class BeamOpticsConfig:
     field_order: int = 3
     field_map: FieldMapParams | None = None
     compensation: list[SpaceChargeCompensation] = field(default_factory=list)
+    uniform_fields: list[UniformField] = field(default_factory=list)
     charge_changing: ChargeChangingParams | None = None
     fragmentation: FragmentationParams | None = None
     emission: Any = None
@@ -712,6 +768,8 @@ class BeamOpticsConfig:
                 raise ValueError(
                     "symmetry_planes is for a 3D grid (2D: symmetry_plane)"
                 )
+            if self.uniform_fields:
+                raise ValueError("uniform_fields needs a 3D grid")
             return
         unsupported = {
             "charge_changing": self.charge_changing,
@@ -732,6 +790,17 @@ class BeamOpticsConfig:
                 raise ValueError(
                     f"a symmetry plane is 'y_min' or 'z_min', got {plane!r}"
                 )
+        # a mirror plane flips these components: a uniform one would be made odd
+        flipped = {"y_min": ((1,), (0, 2)), "z_min": ((2,), (0, 1))}
+        for plane in self.symmetry_planes:
+            electric, magnetic = flipped[plane]
+            for box in self.uniform_fields:
+                if any(box.electric[k] for k in electric) or any(
+                    box.magnetic[k] for k in magnetic
+                ):
+                    raise ValueError(
+                        f"a uniform field {box} breaks the symmetry plane {plane!r}"
+                    )
 
     def __post_init__(self) -> None:
         """Convert the units, check the grid and read the sections."""
@@ -768,6 +837,7 @@ class BeamOpticsConfig:
         self.compensation = [
             coerce(SpaceChargeCompensation, c) for c in self.compensation
         ]
+        self.uniform_fields = [coerce(UniformField, f) for f in self.uniform_fields]
         self.refinement = [coerce(RefinementParams, r) for r in self.refinement]
         self.adaptive_refinement = coerce(
             AdaptiveRefinementParams, self.adaptive_refinement
@@ -854,6 +924,7 @@ class BeamOpticsConfig:
             None if self.field_map is None else dataclass_to_dict(self.field_map)
         )
         params["compensation"] = [dataclass_to_dict(c) for c in self.compensation]
+        params["uniform_fields"] = [dataclass_to_dict(f) for f in self.uniform_fields]
         params["refinement"] = [dataclass_to_dict(r) for r in self.refinement]
         params["adaptive_refinement"] = (
             None

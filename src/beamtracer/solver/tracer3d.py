@@ -193,6 +193,10 @@ class BeamTracer3D:
         self.self_magnetic: np.ndarray | None = None
         #: Whether a trace also deposits the current density (`TraceResult.current_density`).
         self.deposit_current = False
+        #: An imposed electric field added to the solved one: a function of a mesh (the
+        #: base mesh or a refined box's) giving ``(E_x, E_y, E_z)`` on its edges, shaped as
+        #: `StaggeredElectricField3D`'s (set from `beamtracer.config.UniformField`).
+        self.imposed_electric: Callable[[Any], tuple[np.ndarray, ...]] | None = None
         self._lookup: tuple[np.ndarray, np.ndarray] | None = None
         #: Buffer sizes: crossings per plane and trajectory, points per kept trajectory;
         #: grown when a trace needs more.
@@ -312,11 +316,15 @@ class BeamTracer3D:
                 offsets[3] + int(np.prod(m.shape)),
             ]  # fmt: skip
             patch_real[k] = (*m.origin, m.h, *box)
+        edges = [(f.fx, f.fy, f.fz) for f in fields]
+        if self.imposed_electric is not None:
+            edges = [
+                tuple(e + i for e, i in zip(own, self.imposed_electric(m), strict=True))
+                for own, m in zip(edges, meshes, strict=True)
+            ]
         flat = [
-            np.concatenate(
-                [np.ascontiguousarray(getattr(f, name)).ravel() for f in fields]
-            )
-            for name in ("fx", "fy", "fz")
+            np.concatenate([np.ascontiguousarray(e[k]).ravel() for e in edges])
+            for k in range(3)
         ]
         return meshes, flat, patch_int, patch_real
 

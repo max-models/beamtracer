@@ -19,6 +19,30 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `beamtracer.apertures.BeamletLibrary`: beamlets traced once on a grid of local states
+  (in worker processes if asked) and interpolated between them: the moments (power,
+  centroid and covariance of `(y, y', z, z')`, mean speed, charge-state fractions)
+  multilinearly, the nearest point's markers mapped linearly onto them (or the corners'
+  markers mixed); stored as one dataset. `beamlet_moments` gives a beamlet's moments.
+- Two examples: "Beamlet library" (the coarse H⁻ beamlet over its current density, against
+  direct runs between the table points) and "Steering" (a displaced aperture against the
+  thin lens, uniform fields, the kicks added up).
+- `UniformField` and `BeamOpticsConfig.uniform_fields`: a uniform E and/or B in boxes of a
+  3D grid on top of the solved field, each node and edge weighted by the share of its cell
+  in the box so that the field's integral across the box is exact (also on refined boxes).
+- `beamtracer.steering`: `steering_response` measures how a beamlet's exit centroid
+  `(y, y', z, z')` answers to named perturbations (an aperture offset, a uniform field in a
+  gap, ...) by central differences of `BeamOptics` runs; `SteeringResponse` holds the
+  derivatives, the second differences and the change of the shape, and adds up the kicks.
+  A displaced aperture steers as Davisson and Calbick's thin lens (within 2 % in the test).
+- `beamtracer.apertures.SourceMap`: the local state of every aperture of an `ApertureGrid`
+  (current density, electron ratio, ...) from fields over the grid, as functions of `(y, z)`,
+  gridded `DataArray`s or constants, averaged over each aperture's cell; the current of each
+  aperture; the profiles `linear_profile`, `parabolic_profile` and `gaussian_humps`.
+- `ApertureGrid.markers` takes a beamlet for every aperture (a list, or a function of the
+  aperture's index) and a `power` for every aperture, next to one beamlet copied to all of
+  them; `ApertureGrid.beamlets` gives the placed beamlets aperture by aperture. An aperture
+  with zero power emits no markers. The example "Grid" has an uneven grid.
 - Electrospray emitters: an `"emitter_tip"` electrode (simgeometry's `EmitterTip2D`, a
   hyperbolic profile with `base`, `apex`, `apex_radius` and `half_angle`), and
   `beamtracer.electrospray` with `HyperboloidField`, the exact potential of a hyperboloidal

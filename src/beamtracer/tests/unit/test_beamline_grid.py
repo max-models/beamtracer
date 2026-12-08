@@ -1,5 +1,6 @@
-"""The beamline: the whole grid from one beamlet."""
+"""The beamline: the whole grid from one beamlet, or from one for each aperture."""
 
+import astropy.units as u
 import numpy as np
 import pytest
 from scipy import constants
@@ -156,3 +157,112 @@ def test_steering_tilts_each_beamlet():
     own = beamlet.position[1:].mean(axis=1)[:, None]
     assert np.allclose(centroid_at(beam, 2.0, 2) - own, 2.0 * steering, atol=1e-6)
     assert np.allclose(grid.slopes, steering)
+
+
+def test_equal_beamlets_give_the_copied_grid():
+    beamlet = gaussian_beam(
+        500, power=2.0, speed=SPEED, width=2e-3, divergence=5e-3, seed=6
+    )
+    grid = ApertureGrid.regular(
+        3,
+        4,
+        (0.02, 0.022),
+        focal_length=(7.0, 9.0),
+        steering=np.linspace(-2e-3, 2e-3, 24).reshape(2, 12),
+    )
+    copied = grid.markers(beamlet)
+    for given in ([beamlet] * 12, lambda index: beamlet):
+        beam = grid.markers(given)
+        assert np.array_equal(beam.position, copied.position)
+        assert np.array_equal(beam.velocity, copied.velocity)
+        assert np.array_equal(beam.power, copied.power)
+        assert np.array_equal(beam.state, copied.state)
+    even = grid.markers(beamlet, power=np.full(12, beamlet.total_power))
+    assert np.allclose(even.power, copied.power, rtol=1e-14)
+    assert np.array_equal(even.position, copied.position)
+
+
+def test_power_of_each_aperture():
+    beamlet = gaussian_beam(
+        400, power=1.0, speed=SPEED, width=2e-3, divergence=5e-3, state="-"
+    )
+    grid = ApertureGrid.regular(2, 3, (0.02, 0.022))
+    power = np.array([0.5, 1.0, 0.0, 2.0, 4.0, 0.25])
+    beamlets = grid.beamlets(beamlet, power=power)
+    assert [len(one) for one in beamlets] == [400, 400, 0, 400, 400, 400]
+    assert np.allclose([one.total_power for one in beamlets], power)
+    beam = grid.markers(beamlet, power=power)
+    assert len(beam) == 5 * 400
+    assert beam.total_power == pytest.approx(power.sum())
+    # the dark aperture leaves a gap in the footprint
+    dark = grid.centres[:, 2]
+    away = np.hypot(beam.position[1] - dark[0], beam.position[2] - dark[1])
+    assert away.min() > 5e-3
+    # a marker's share of its beamlet does not change
+    assert np.allclose(beamlets[4].power / 4.0, beamlet.power)
+    in_watts = grid.markers(beamlet, power=power * u.W)
+    assert np.array_equal(in_watts.power, beam.power)
+    in_kilowatts = grid.markers(beamlet, power=power * 1e-3 * u.kW)
+    assert np.allclose(in_kilowatts.power, beam.power)
+
+
+def test_a_beamlet_of_its_own_for_each_aperture():
+    divergence = np.array([3e-3, 5e-3, 8e-3, 12e-3])
+    count = np.array([2000, 3000, 2500, 4000])
+    own = [
+        gaussian_beam(
+            int(num),
+            power=1.0 + index,
+            speed=SPEED * (1.0 + 0.1 * index),
+            width=1e-3,
+            divergence=angle,
+            seed=index,
+        )
+        for index, (num, angle) in enumerate(zip(count, divergence, strict=True))
+    ]
+    steering = np.array([[0.01, -0.02, 0.0, 0.004], [0.0, 0.005, -0.003, 0.0]])
+    grid = ApertureGrid.regular(2, 2, (0.02, 0.022), steering=steering)
+    beamlets = grid.beamlets(own)
+    assert [len(one) for one in beamlets] == list(count)
+    for index, (one, placed) in enumerate(zip(own, beamlets, strict=True)):
+        assert placed.total_power == pytest.approx(1.0 + index)
+        # turned as a whole: the speeds and the spread about the axis are kept
+        assert np.allclose(
+            np.linalg.norm(placed.velocity, axis=0),
+            np.linalg.norm(one.velocity, axis=0),
+        )
+        tilt = placed.velocity[1:].mean(axis=1) / placed.velocity[0].mean()
+        own_tilt = one.velocity[1:].mean(axis=1) / one.velocity[0].mean()
+        assert np.allclose(tilt - own_tilt, steering[:, index], atol=2e-6)
+        assert np.allclose(slope_rms(placed), slope_rms(one), rtol=2e-3)
+        centre = placed.position[1:].mean(axis=1) - one.position[1:].mean(axis=1)
+        assert np.allclose(centre, grid.centres[:, index], atol=1e-6)
+    beam = grid.markers(own)
+    assert len(beam) == count.sum()
+    assert beam.total_power == pytest.approx(10.0)
+    # the same beamlets from a function of the aperture's index, with powers of their own
+    scaled = grid.markers(lambda index: own[index], power=[4.0, 3.0, 2.0, 1.0])
+    start = np.concatenate([[0], np.cumsum(count)])
+    for index in range(4):
+        part = scaled.subset(slice(start[index], start[index + 1]))
+        assert part.total_power == pytest.approx(4.0 - index)
+        assert np.array_equal(part.position, beamlets[index].position)
+
+
+def test_refused_grids():
+    beamlet = gaussian_beam(10, power=1.0, speed=SPEED, width=1e-3, divergence=0.0)
+    grid = ApertureGrid.regular(2, 2, (0.02, 0.02))
+    with pytest.raises(ValueError, match="3 beamlets for 4 apertures"):
+        grid.markers([beamlet] * 3)
+    with pytest.raises(ValueError, match="one value for each of 4"):
+        grid.markers(beamlet, power=[1.0, 2.0])
+    with pytest.raises(ValueError, match="negative"):
+        grid.markers(beamlet, power=[1.0, 2.0, -1.0, 0.0])
+    empty = beamlet.subset(slice(0, 0))
+    with pytest.raises(ValueError, match="without power"):
+        grid.markers([beamlet, empty, beamlet, beamlet], power=np.ones(4))
+    # an empty beamlet is an aperture that emits nothing
+    beam = grid.markers([beamlet, empty, beamlet, beamlet])
+    assert len(beam) == 30
+    with pytest.raises(Exception, match="W"):
+        grid.markers(beamlet, power=np.ones(4) * u.m)
