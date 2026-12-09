@@ -75,7 +75,8 @@ def test_the_dataset_round_trip():
     assert np.allclose(data.weight.values * energy, beam.power)
     assert list(data.state.values[:11]) == ["+"] * 10 + ["0"]
     assert validate_beam_markers(data) == []
-    assert data.attrs["mass"] == MASS and data.attrs["source"] == "beamtracer"
+    assert data.attrs["mass"] == [MASS] * 3  # one mass per state
+    assert data.attrs["source"] == "beamtracer"
     assert data.attrs["frame"] == "beamline" and "beamlet" not in data
     assert np.allclose(data.power.values, beam.power, rtol=1e-14)
     back = Markers.from_dataset(data)
