@@ -7,6 +7,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `Markers.to_dataset` writes takeout's beam markers 2.0: the `mass` attribute is a list,
+  one mass per charge state.
 - The markers at the port follow takeout's beam-marker layout: `Markers.to_dataset(mass,
   placement=None)` writes it with `takeout.beam_markers` (the weights in particles per
   second, `Conventions`, the frame and the placement as attributes) and `Markers.from_dataset`
