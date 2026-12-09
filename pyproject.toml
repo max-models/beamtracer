@@ -142,5 +142,5 @@ plasma-plots = { git = "https://github.com/max-models/plasma-plots", branch = "d
 plasmacoll = { git = "https://github.com/max-models/plasmacoll", branch = "devel" }
 scope-profiler = { git = "https://github.com/max-models/scope-profiler", branch = "devel" }
 simgeometry = { git = "https://github.com/max-models/simgeometry", branch = "devel" }
-takeout = { git = "https://github.com/max-models/takeout", branch = "cloud/jolly-carson-h6x5mt" }  # beam markers 2.0 (takeout#12): back to devel when it is merged
+takeout = { git = "https://github.com/max-models/takeout", branch = "devel" }
 plasma-carafe = { git = "https://github.com/max-models/carafe", branch = "devel" }

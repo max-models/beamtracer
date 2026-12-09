@@ -392,7 +392,7 @@ requires-dist = [
     { name = "scope-profiler", git = "https://github.com/max-models/scope-profiler?branch=devel" },
     { name = "simgeometry", git = "https://github.com/max-models/simgeometry?branch=devel" },
     { name = "sympy" },
-    { name = "takeout", git = "https://github.com/max-models/takeout?branch=cloud%2Fjolly-carson-h6x5mt" },
+    { name = "takeout", git = "https://github.com/max-models/takeout?branch=devel" },
     { name = "threadpoolctl" },
     { name = "xarray" },
 ]
@@ -4916,7 +4916,7 @@ wheels = [
 [[package]]
 name = "takeout"
 version = "0.1.0"
-source = { git = "https://github.com/max-models/takeout?branch=cloud%2Fjolly-carson-h6x5mt#5bd76c6f503abd545f4855eec8207abe25f681e6" }
+source = { git = "https://github.com/max-models/takeout?branch=devel#6d4fb3e0f5ab1eac1aac72ef4420656f7972fa91" }
 dependencies = [
     { name = "methodcard" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
