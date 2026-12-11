@@ -87,6 +87,9 @@ optional-dependencies.test = [
 ]
 urls.Source = "https://github.com/max-models/beamtracer"
 
+[project.entry-points."cunumpy.kernels"]
+beamtracer = "beamtracer.kernels"
+
 [project.entry-points."scope_profiler.opt_in_tags"]
 beamtracer = "beamtracer"
 
