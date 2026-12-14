@@ -35,7 +35,7 @@ change them there, and update the version in `docs/package.json` and
 ## Requirements
 
 - Node 22 or newer.
-- The package installed with the `docs` extra: `pip install -e ".[docs]"`. The pictures of the
+- The package installed with the `docs` extra: `uv sync --extra docs`. The pictures of the
   example scripts' figures need kaleido's browser (`plotly_get_chrome` if none is installed);
   without one the figures are still embedded, only without a picture while they load.
 
