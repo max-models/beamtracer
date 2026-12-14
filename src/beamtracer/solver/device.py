@@ -27,6 +27,9 @@ DEVICES = ("cpu", "gpu")
 def gpu_available() -> bool:
     """Whether CuPy finds a CUDA device (a GPU trace needs it).
 
+    False with cunumpy's fake CuPy (``CUNUMPY_FAKE_CUPY``): it stands in for the arrays
+    of the CuPy code paths on the host and cannot compile a CUDA kernel.
+
     Examples:
         >>> isinstance(gpu_available(), bool)
         True
@@ -34,6 +37,8 @@ def gpu_available() -> bool:
     try:
         cupy = importlib.import_module("cupy")
     except ImportError:
+        return False
+    if getattr(cupy, "__cunumpy_fake__", False):
         return False
     try:
         return cupy.cuda.runtime.getDeviceCount() > 0
