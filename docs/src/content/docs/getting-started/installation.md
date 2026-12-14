@@ -3,18 +3,10 @@ title: Installation
 description: Create a Python environment and install beamtracer.
 ---
 
-Create and activate a Python environment:
+Install the package and its requirements with uv:
 
 ```bash
-python -m venv env
-source env/bin/activate
-pip install --upgrade pip
-```
-
-Install the package and its requirements with pip:
-
-```bash
-pip install -e .
+uv sync
 ```
 
 ## Optional extras
@@ -28,7 +20,7 @@ pip install -e .
 | `dev`         | formatters and linters, plus the `docs`, `examples` and `test` extras |
 
 ```bash
-pip install -e ".[dev]"
+uv sync --extra dev
 ```
 
 The kernels are compiled with Pyccel on first use and cached in `~/.cache/beamtracer/kernels`
@@ -40,7 +32,7 @@ The tracer's CUDA version runs on a CUDA GPU through [CuPy](https://cupy.dev/), 
 requirement of the package: install the wheel of your CUDA version, e.g.
 
 ```bash
-pip install cupy-cuda13x
+uv add cupy-cuda13x
 ```
 
 and set `tracer_device="gpu"` in the configuration. See [Beam
