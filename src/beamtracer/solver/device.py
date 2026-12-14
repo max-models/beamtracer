@@ -12,6 +12,7 @@ it; a GPU trace without it raises a ``ValueError`` that names the missing kernel
 from __future__ import annotations
 
 import functools
+import importlib
 from typing import Any
 
 import numpy as np
@@ -31,7 +32,7 @@ def gpu_available() -> bool:
         True
     """
     try:
-        import cupy
+        cupy = importlib.import_module("cupy")
     except ImportError:
         return False
     try:
@@ -50,7 +51,5 @@ def array_module(device: str) -> Any:
     if device == "cpu":
         return np
     if device == "gpu":
-        import cupy
-
-        return cupy
+        return importlib.import_module("cupy")
     raise ValueError(f"device must be one of {DEVICES}, got {device!r}")
