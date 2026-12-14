@@ -451,6 +451,7 @@ class BeamOptics:
                 max_steps=config.max_steps,
                 planes=config.diagnostic_planes,
                 save_trajectories=config.save_trajectories,
+                device=config.tracer_device,
             )
             if any(any(box.electric) for box in config.uniform_fields):
                 self.tracer.imposed_electric = self._imposed_edges
@@ -486,6 +487,7 @@ class BeamOptics:
                 else config.charge_changing.build()
             ),
             fragmentation=fragmentation,
+            device=config.tracer_device,
         )
         self.tracer.stream = self.rank  # every rank its own analog charge changes
 

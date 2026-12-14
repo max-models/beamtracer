@@ -104,3 +104,29 @@ current still moves by 9% between 16 and 32 iterations (beamtracer's by less tha
 and at 32 the two codes agree to 2–3%, the beam's 900 trajectories being few for the finer
 cells. IBSimu's threads do not shorten its field solve here; beamtracer's multigrid cycle
 runs on all of them.
+
+## The tracer's three paths
+
+`tracer_speed.py` times the trajectories alone: the NumPy tracer (the one of a magnetic or
+imposed field, charge changes or the current deposit), the compiled tracer on the host
+(Pyccel with `OMP_NUM_THREADS` threads) and, with `tracer_device="gpu"` (CuPy and a CUDA
+GPU), its CUDA version. The same particles are traced by the three, the fastest of
+`--repeats` traces reported:
+
+```bash
+OMP_NUM_THREADS=20 python benchmarks/tracer_speed.py vlasov2d --particles 1000000
+```
+
+`vlasov2d`, 484 steps per trajectory, on an Arrow Lake laptop with an RTX PRO 4000 Blackwell
+(the minimum of alternating runs, load average about 25):
+
+| Trajectories | NumPy | Pyccel, 20 threads | CUDA GPU | GPU vs NumPy | GPU vs Pyccel |
+|---|---|---|---|---|---|
+| 100 000 | 7.5 s | 0.42 s | 0.096 s | 78x | 4.4x |
+| 1 000 000 | 91 s | 3.3 s | 0.84 s | 108x | 3.9x |
+
+The GPU wins by two orders of magnitude over the NumPy tracer and by about four times over
+the compiled host tracer: its float64 rate is 0.55 TFLOP/s (1/64 of its float32), below the
+20 cores', so a double-precision trace is arithmetic-bound there. The 3D tracer gains less
+where the case is small: 1.3x the host's at 200 000 trajectories of `extraction3d` (173
+steps, 55 000 nodes).

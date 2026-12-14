@@ -27,6 +27,14 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   gas neutralizer channel coupled to its plasma).
 - wellbalanced is now carafe: the `neutralizer` extra installs `plasma-carafe[cr]`, and
   `beamtracer.neutralizer` imports `carafe`.
+- `BeamOpticsConfig.tracer_device="gpu"`: the compiled tracer on a CUDA GPU, through CuPy
+  (`solver/device.py`), in 2D and 3D. The arrays of a trace stay on the device and its CUDA
+  kernel runs one thread per trajectory; the node charges, statuses and plane crossings come
+  back at the end. Double precision, the field solve on the host, and the compiled tracer's
+  conditions (the solved field alone, no MPI ranks). 78x the NumPy tracer's trace at 10⁵
+  trajectories of the `vlasov2d` case and 108x at 10⁶, and 4x the Pyccel tracer on 20
+  threads: the laptop GPU's float64 rate is 1/64 of its float32, below the 20 cores' (see
+  `benchmarks/tracer_speed.py`).
 
 ### Added
 

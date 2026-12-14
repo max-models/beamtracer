@@ -692,7 +692,11 @@ class BeamOpticsConfig:
     (every rank, patchwork's geometric multigrid with a compiled Gauss--Seidel V-cycle;
     with a plasma every Newton step preconditioned by its own Jacobian, which the
     multigrid takes as a diagonal update; the fastest for 3D and large meshes) or
-    ``"auto"``. ``refinement``
+    ``"auto"``. ``tracer_device`` is ``"cpu"`` (the Pyccel tracer on the host, in
+    OpenMP threads) or ``"gpu"`` (its CUDA version on a CUDA GPU, through CuPy; one
+    thread per trajectory, the arrays staying on the device; it needs the compiled
+    tracer's conditions, and no magnetic or imposed field, charge changes or
+    fragmentation). ``refinement``
     lists boxes solved and traced on finer cells (`RefinementParams`): the field on
     patchwork's composite mesh, each trajectory stepping and depositing on the finest box
     it is in; ``adaptive_refinement`` (`AdaptiveRefinementParams`) places such boxes
@@ -739,6 +743,7 @@ class BeamOpticsConfig:
     coarse_particles: float = 1.0
     coarse_tolerance: float = unit_field("V", 0.0)
     field_backend: str = "lu"
+    tracer_device: str = "cpu"
     refinement: list[RefinementParams] = field(default_factory=list)
     adaptive_refinement: AdaptiveRefinementParams | None = None
     symmetry_plane: bool = False
@@ -892,6 +897,10 @@ class BeamOpticsConfig:
         if self.integrator not in ("rk4", "boris"):
             raise ValueError(
                 f"integrator must be 'rk4' or 'boris', got {self.integrator!r}"
+            )
+        if self.tracer_device not in ("cpu", "gpu"):
+            raise ValueError(
+                f"tracer_device must be 'cpu' or 'gpu', got {self.tracer_device!r}"
             )
         if self.symmetry_plane and self.grid.coordinates == "cylindrical":
             raise ValueError("symmetry_plane needs a planar (cartesian) grid")

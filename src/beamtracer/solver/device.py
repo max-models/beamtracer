@@ -1,0 +1,56 @@
+"""The device a trace runs on: the host (NumPy) or a CUDA GPU (CuPy).
+
+The compiled kernels run their CUDA versions on CuPy arrays, so a tracer with
+``device="gpu"`` keeps the positions, velocities, fields and buffers of a trace on the
+device and copies back only the results (the node charges, the statuses, the plane
+crossings). The field solve, the mesh and the post-processing stay on the host.
+
+Nothing of CuPy is imported until a GPU trace is asked for, so the package runs without
+it; a GPU trace without it raises a ``ValueError`` that names the missing kernel.
+"""
+
+from __future__ import annotations
+
+import functools
+from typing import Any
+
+import numpy as np
+
+__all__ = ["DEVICES", "array_module", "gpu_available"]
+
+#: The devices a tracer takes: the host CPU, or a CUDA GPU through CuPy.
+DEVICES = ("cpu", "gpu")
+
+
+@functools.cache
+def gpu_available() -> bool:
+    """Whether CuPy finds a CUDA device (a GPU trace needs it).
+
+    Examples:
+        >>> isinstance(gpu_available(), bool)
+        True
+    """
+    try:
+        import cupy
+    except ImportError:
+        return False
+    try:
+        return cupy.cuda.runtime.getDeviceCount() > 0
+    except (cupy.cuda.runtime.CUDARuntimeError, OSError, RuntimeError):
+        return False
+
+
+def array_module(device: str) -> Any:
+    """Return the array module of ``device``: NumPy, or CuPy for ``"gpu"``.
+
+    Raises:
+        ValueError: If the device is not one of `DEVICES`.
+        ImportError: If ``"gpu"`` is asked for without CuPy.
+    """
+    if device == "cpu":
+        return np
+    if device == "gpu":
+        import cupy
+
+        return cupy
+    raise ValueError(f"device must be one of {DEVICES}, got {device!r}")
