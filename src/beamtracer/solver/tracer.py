@@ -20,6 +20,7 @@ from typing import Any
 
 import numpy as np
 import scope_profiler
+from cunumpy.xp import to_numpy
 from methodcard import ConvergenceProblem, Rule, method
 from mpiparticles import boris_velocity, lorentz_factor, proper_velocity
 from scipy import constants
@@ -28,6 +29,7 @@ from beamtracer._profiling import PROFILE_TAGS
 from beamtracer.kernels.deposit_trajectories_2d import kernel as deposit_trajectories_2d
 from beamtracer.kernels.trace_trajectories_2d import kernel as trace_trajectories_2d
 from beamtracer.solver.charge_changing import ChargeChanging, ChargeTallies
+from beamtracer.solver.device import DEVICES, array_module, gpu_available
 from beamtracer.solver.fields import StaggeredElectricField
 from beamtracer.solver.fragmentation import Fragmentation, NeutralFragments, fly
 from beamtracer.solver.mesh import IonOpticsMesh
@@ -451,6 +453,7 @@ class BeamTracer:
         charge_changing: ChargeChanging | None = None,
         fragmentation: Fragmentation | None = None,
         compiled: bool | None = None,
+        device: str = "cpu",
         integrator: str = "rk4",
         relativistic: bool = False,
         speed_of_light: float = constants.c,
@@ -462,8 +465,11 @@ class BeamTracer:
         events (see `beamtracer.solver.charge_changing`). ``fragmentation`` lets beam
         ions decay in flight (`beamtracer.solver.fragmentation`). ``compiled`` chooses the
         compiled tracer (`compiled_available`) or the NumPy one; ``None`` takes the
-        compiled one where it applies. ``integrator`` is ``"rk4"`` (`_rk4`, four field
-        evaluations a step) or ``"boris"`` (`_boris`, one).
+        compiled one where it applies. ``device`` is ``"cpu"`` (the Pyccel kernel on
+        the host, in OpenMP threads) or ``"gpu"`` (its CUDA version on a GPU through
+        CuPy, one thread per trajectory; the messages of MPI ranks stay on the host).
+        ``integrator`` is ``"rk4"`` (`_rk4`, four field evaluations a step) or
+        ``"boris"`` (`_boris`, one).
 
         With ``relativistic`` the particles move by the relativistic equations of motion:
         the tracer advances their proper velocities ``u = gamma v`` (made from the
@@ -503,6 +509,10 @@ class BeamTracer:
         #: The compiled tracer (True), the NumPy one (False) or the compiled one where
         #: it applies (None).
         self.compiled = compiled
+        if device not in DEVICES:
+            raise ValueError(f"device must be one of {DEVICES}, got {device!r}")
+        #: The device of the compiled tracer: the host CPU or a CUDA GPU.
+        self.device = device
         self._lookup: tuple[np.ndarray, np.ndarray] | None = None
         #: Buffer sizes of the compiled tracer: crossings per plane and trajectory,
         #: points per kept trajectory; grown when a trace needs more.
@@ -1157,14 +1167,20 @@ class BeamTracer:
         return 1.0 / self.speed_of_light**2 if self.relativistic else 0.0
 
     def _use_compiled(self) -> bool:
-        """Whether this trace runs the compiled tracer.
+        """Whether this trace runs the compiled tracer, on the host or the GPU.
 
         It applies to the solved electric field alone: no magnetic or imposed electric
-        field and no charge changes.
+        field and no charge changes. A GPU trace also needs its own device's CUDA kernel
+        and no MPI ranks (the exchanges of the Vlasov iteration are on the host).
 
         Raises:
-            ValueError: If ``compiled=True`` and it does not apply.
+            ValueError: If ``compiled=True`` or ``device="gpu"`` and it does not apply.
         """
+        if self.compiled is False and self.device == "gpu":
+            raise ValueError(
+                "device='gpu' traces with the compiled tracer; compiled=False asks "
+                "for the NumPy one"
+            )
         if self.compiled is False:
             return False
         reasons = []
@@ -1182,12 +1198,15 @@ class BeamTracer:
             reasons.append("it has no charge changes")
         if self.fragmentation is not None:
             reasons.append("it has no fragmentation")
-        if not self.compiled_available():
-            reasons.append("the Pyccel kernel is not available")
-        if reasons and self.compiled:
-            raise ValueError(
-                "the compiled tracer does not apply: " + "; ".join(reasons)
-            )
+        if self.device == "gpu" and (
+            self.reduce is not None or self.allgather is not None
+        ):
+            reasons.append("MPI ranks are not supported")
+        if not self.compiled_available(self.device):
+            reasons.append(f"the {self.device} kernel is not available")
+        if reasons and (self.compiled or self.device == "gpu"):
+            kind = "GPU" if self.device == "gpu" else "compiled"
+            raise ValueError(f"the {kind} tracer does not apply: " + "; ".join(reasons))
         return not reasons
 
     def _subcells(self, ci: np.ndarray, cj: np.ndarray) -> np.ndarray:
@@ -1285,37 +1304,41 @@ class BeamTracer:
 
     @scope_profiler.profile("beamtracer.trace_compiled", tags=PROFILE_TAGS)
     def _trace_compiled(self, particles: BeamParticles) -> TraceResult:
-        """Trace with the compiled kernel, every trajectory from start to end; the node charges.
+        """Trace with the compiled kernel, every trajectory from start to end.
 
-        Those stopped in a sub-cell cut by an electrode surface are tested with the
-        electrodes' own test, and the ones outside resume. A trace that records more
-        crossings of a plane, or more points of a kept trajectory, than its buffers hold
-        is repeated with larger ones, which the tracer keeps for the next traces.
+        With ``device="cpu"`` the Pyccel kernel on the host arrays; with ``"gpu"`` its
+        CUDA version, the arrays living on the device for the whole trace and only the
+        results copied back. Those stopped in a sub-cell cut by an electrode surface are
+        tested with the electrodes' own test, and the ones outside resume. A trace that
+        records more crossings of a plane, or more points of a kept trajectory, than its
+        buffers hold is repeated with larger ones, which the tracer keeps for the next
+        traces.
         """
         mesh = self.mesh
         nx, ny = mesh.shape
         n = len(particles)
-        x = np.array(particles.position, dtype=float, order="C")
-        v = self._state(particles.velocity)
-        qm = np.ascontiguousarray(particles.charge / particles.mass, dtype=float)
+        xp = array_module(self.device)
+        host = to_numpy
+        x_host = np.array(particles.position, dtype=float, order="C")
+        v_host = self._state(particles.velocity)
+        qm_host = np.ascontiguousarray(particles.charge / particles.mass, dtype=float)
         current = particles.current.astype(float)
-        dq = np.ascontiguousarray(np.sign(particles.charge) * np.abs(current))
+        dq_host = np.ascontiguousarray(np.sign(particles.charge) * np.abs(current))
         species = particles.species
-        status = np.full(n, _ALIVE, dtype=np.int64)
-        electrode = np.full(n, -1, dtype=np.int64)
-        steps = np.zeros(n, dtype=np.int64)
+        status_host = np.full(n, _ALIVE, dtype=np.int64)
+        electrode_host = np.full(n, -1, dtype=np.int64)
         if mesh.electrodes and n:
-            hit = mesh.inside_solid(*self._project(x))
+            hit = mesh.inside_solid(*self._project(x_host))
             dead = hit >= 0
-            status[dead] = ELECTRODE
-            electrode[dead] = hit[dead]
-        start = np.flatnonzero(status == _ALIVE).astype(np.int64)
+            status_host[dead] = ELECTRODE
+            electrode_host[dead] = hit[dead]
+        start_host = np.flatnonzero(status_host == _ALIVE).astype(np.int64)
         save = self.save_trajectories
         saved_ids = np.arange(0, n, save) if save else np.zeros(0, int)
         # Pyccel takes no empty arrays: at least one path slot
-        path_slot = np.full(n, -1, dtype=np.int64)
-        path_slot[saved_ids] = np.arange(saved_ids.size)
-        first = self._project(x[:, saved_ids])
+        path_slot_host = np.full(n, -1, dtype=np.int64)
+        path_slot_host[saved_ids] = np.arange(saved_ids.size)
+        first = self._project(x_host[:, saved_ids])
 
         fields, meshes, fxs, fys, patch_int, patch_real = self._patch_arrays()
         # the nodes of a graded x (Pyccel takes no empty arrays: two unused otherwise)
@@ -1323,46 +1346,67 @@ class BeamTracer:
         cells, subcells = self._electrode_lookup()
         # without planes one that is never crossed (NaN)
         planes = np.array(self.planes or (np.nan,), dtype=float)
-        threads = max(1, min(_num_threads(), start.size))
+        on_gpu = self.device == "gpu"
+        # the CUDA kernel takes one thread per trajectory, the Pyccel one per host thread
+        threads = 1 if on_gpu else max(1, min(_num_threads(), start_host.size))
+        nodes = int(patch_int[:, 4].sum())
+
+        def device(array: Any) -> Any:
+            """``array`` as the device's contiguous array (no copy on the host)."""
+            return xp.ascontiguousarray(xp.asarray(array))
+
+        x, v, qm, dq = (device(a) for a in (x_host, v_host, qm_host, dq_host))
+        status, electrode = device(status_host), device(electrode_host)
+        start, path_slot = device(start_host), device(path_slot_host)
+        fxs, fys = device(fxs), device(fys)
+        patch_int_dev, patch_real_dev = device(patch_int), device(patch_real)
+        cells, subcells = device(cells), device(subcells)
+        x_nodes, planes_dev = device(x_nodes), device(planes)
         initial = (x.copy(), v.copy(), status.copy(), electrode.copy())
+        steps = xp.zeros(n, dtype=xp.int64)
         while True:
             capacity, path_capacity = self._capacity
-            charge = np.zeros((threads, int(patch_int[:, 4].sum())))
-            hits = np.zeros((n, planes.size, capacity, 8))
-            counts = np.zeros((n, planes.size), dtype=np.int64)
-            paths = np.zeros((max(saved_ids.size, 1), path_capacity, 2))
-            path_count = np.ones(max(saved_ids.size, 1), dtype=np.int64)
-            paths[: saved_ids.size, 0] = first.T  # the start
+            charge = xp.zeros((threads, nodes))
+            hits = xp.zeros((n, planes.size, capacity, 8))
+            counts = xp.zeros((n, planes.size), dtype=xp.int64)
+            paths = xp.zeros((max(saved_ids.size, 1), path_capacity, 2))
+            path_count = xp.ones(max(saved_ids.size, 1), dtype=xp.int64)
+            paths[: saved_ids.size, 0] = device(first.T)  # the start
             active = start
             while active.size:
                 trace_trajectories_2d(
                     active, x, v, qm, dq, steps, status, electrode,
-                    fxs, fys, patch_int, patch_real,
+                    fxs, fys, patch_int_dev, patch_real_dev,
                     *map(float, mesh.logical_origin), mesh.h,
                     *map(float, mesh.logical_upper),
                     _geometry(mesh), INTEGRATORS.index(self.integrator),
                     self.step_fraction, self.max_steps,
-                    cells, subcells, SUBCELLS, planes, hits, counts,
+                    cells, subcells, SUBCELLS, planes_dev, hits, counts,
                     path_slot, paths, path_count, threads, charge,
                     int(mesh.graded), x_nodes, self._inv_c2(),
                 )  # fmt: skip
-                paused = active[status[active] == _PAUSED]
+                active_host = host(active)
+                stat = host(status)
+                paused = active_host[stat[active_host] == _PAUSED]
                 if not paused.size:
                     break
-                hit = mesh.inside_solid(*self._project(x[:, paused]))
+                hit = mesh.inside_solid(*self._project(host(x[:, device(paused)])))
                 inside = hit >= 0
-                status[paused[inside]] = ELECTRODE
-                electrode[paused[inside]] = hit[inside]
-                active = paused[~inside]
-                status[active] = _ALIVE
-            most = int(counts.max()) if counts.size else 0
-            longest = int(path_count.max())
+                stat[paused[inside]] = ELECTRODE
+                el = host(electrode)
+                el[paused[inside]] = hit[inside]
+                active_host = paused[~inside]
+                stat[active_host] = _ALIVE
+                status, electrode = device(stat), device(el)
+                active = device(active_host)
+            most = int(host(counts).max()) if counts.size else 0
+            longest = int(host(path_count).max())
             if most <= capacity and longest <= path_capacity:
                 break
             self._capacity = (max(capacity, most), max(path_capacity, longest))
             x, v, status, electrode = (a.copy() for a in initial)
-            steps[:] = 0
-        charge = charge.sum(axis=0)
+            steps = xp.zeros(n, dtype=xp.int64)
+        charge = host(charge.sum(axis=0))
         # back from the flat slabs (finest first) to the patches (coarse first)
         per_patch = [
             charge[offset : offset + m.shape[0] * m.shape[1]].reshape(m.shape)
@@ -1377,10 +1421,13 @@ class BeamTracer:
         charge = per_patch[0] if layout is None else layout.deposit_total(per_patch)
 
         hit_planes = []
+        counts_host = host(counts)
         slots = np.arange(capacity)
         for p, position in enumerate(self.planes):
-            k, c = np.nonzero(slots[None, :] < counts[:, p, None])
-            record = hits[k, p, c]
+            k, c = np.nonzero(slots[None, :] < counts_host[:, p, None])
+            record = (
+                hits[k, p, c] if not on_gpu else host(hits[device(k), p, device(c)])
+            )
             order = np.lexsort((k, record[:, 7]))  # in the order of the steps
             k, record = k[order], record[order]
             plane = PlaneHits(position)
@@ -1392,16 +1439,19 @@ class BeamTracer:
                 record[:, 6].astype(np.int8),
             )
             hit_planes.append(plane)
+        paths_host = host(paths) if saved_ids.size else paths
+        path_count_host = host(path_count)
         return TraceResult(
             charge_density=charge,
-            status=status.astype(np.int8),
-            electrode=electrode.astype(np.int32),
+            status=host(status).astype(np.int8),
+            electrode=host(electrode).astype(np.int32),
             planes=hit_planes,
             trajectories=[
-                paths[i, : path_count[i]].copy() for i in range(saved_ids.size)
+                paths_host[i, : path_count_host[i]].copy()
+                for i in range(saved_ids.size)
             ],
             trajectory_species=species[saved_ids],
-            steps=int(steps.max()) if n else 0,
+            steps=int(host(steps).max()) if n else 0,
         )
 
     # -- tracing ----------------------------------------------------------------------------
@@ -1458,11 +1508,15 @@ class BeamTracer:
 
     @staticmethod
     @functools.cache
-    def compiled_available() -> bool:
-        """Whether the compiled tracer (the Pyccel ``trace_trajectories_2d`` kernel) can run.
+    def compiled_available(device: str = "cpu") -> bool:
+        """Whether the compiled tracer's kernel can run on ``device``.
 
-        Builds the kernel on the first call; a failed build means the NumPy tracer.
+        On the host the Pyccel ``trace_trajectories_2d`` kernel, built on the first
+        call; a failed build means the NumPy tracer. On the GPU its CUDA version, which
+        needs CuPy and a CUDA device.
         """
+        if device == "gpu":
+            return gpu_available() and trace_trajectories_2d.has_cuda
         try:
             if trace_trajectories_2d.selected() != "pyccel":
                 return False

@@ -74,6 +74,10 @@ def test_config_needs_equal_spacing_and_cylindrical_solenoids() -> None:
             grid=GridParams(ndim=2, num_gridpoints=(11, 11)),
             solenoids=[Solenoid(0.0, 0.1, 0.05, 0.1)],
         )
+    with pytest.raises(ValueError, match="tracer_device"):
+        BeamOpticsConfig(
+            grid=GridParams(ndim=2, num_gridpoints=(11, 11)), tracer_device="tpu"
+        )
 
 
 def test_config_sections_round_trip() -> None:

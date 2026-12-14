@@ -457,16 +457,15 @@ def run_ibsimu(
 # beamtracer ------------------------------------------------------------------------
 
 
-def run_beamtracer(
+def beamtracer_config(
     case: Case,
     nodes: tuple[int, int],
     h: float,
     particles: int,
     integrator: str,
-    region: Region,
     **config_args: Any,
-) -> Outcome:
-    """Build and run a beamtracer `BeamOptics` model of a case.
+) -> Any:
+    """Return the `BeamOpticsConfig` of a case, without its diagnostic planes.
 
     Args:
         case: The case.
@@ -474,14 +473,12 @@ def run_beamtracer(
         h: The mesh spacing [m].
         particles: Trajectories per iteration.
         integrator: ``"rk4"`` or ``"boris"``.
-        region: Profiling regions: ``setup`` and ``run``.
         **config_args: Further `BeamOpticsConfig` arguments, overriding the case's.
 
     Returns:
-        The potential and the beam crossing the exit face.
+        The configuration.
     """
     from beamtracer import (
-        BeamOptics,
         BeamOpticsConfig,
         BeamSpecies,
         ExtractionPlasma,
@@ -548,9 +545,47 @@ def run_beamtracer(
     if case.beamtracer_fields:
         args.update(case.beamtracer_fields(nodes, h))
     args.update(config_args)
+    return BeamOpticsConfig(**args)
+
+
+def run_beamtracer(
+    case: Case,
+    nodes: tuple[int, int],
+    h: float,
+    particles: int,
+    integrator: str,
+    region: Region,
+    **config_args: Any,
+) -> Outcome:
+    """Build and run a beamtracer `BeamOptics` model of a case.
+
+    Args:
+        case: The case.
+        nodes: The mesh nodes.
+        h: The mesh spacing [m].
+        particles: Trajectories per iteration.
+        integrator: ``"rk4"`` or ``"boris"``.
+        region: Profiling regions: ``setup`` and ``run``.
+        **config_args: Further `BeamOpticsConfig` arguments, overriding the case's.
+
+    Returns:
+        The potential and the beam crossing the exit face.
+    """
+    from beamtracer import BeamOptics
+
     plane = (nodes[0] - 1) * h * (1.0 - 1e-9)
     with region("setup"):
-        model = BeamOptics(BeamOpticsConfig(diagnostic_planes=[plane], **args))
+        model = BeamOptics(
+            beamtracer_config(
+                case,
+                nodes,
+                h,
+                particles,
+                integrator,
+                diagnostic_planes=[plane],
+                **config_args,
+            )
+        )
     with region("run"):
         model.run()
     hits = model.plane(plane)

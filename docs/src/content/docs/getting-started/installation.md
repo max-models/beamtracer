@@ -33,3 +33,16 @@ pip install -e ".[dev]"
 
 The kernels are compiled with Pyccel on first use and cached in `~/.cache/beamtracer/kernels`
 (or `BEAMTRACER_KERNEL_CACHE`); without Pyccel the NumPy versions run.
+
+## A CUDA GPU
+
+The tracer's CUDA version runs on a CUDA GPU through [CuPy](https://cupy.dev/), which is not a
+requirement of the package: install the wheel of your CUDA version, e.g.
+
+```bash
+pip install cupy-cuda13x
+```
+
+and set `tracer_device="gpu"` in the configuration. See [Beam
+optics](/beamtracer/beam-optics/#speed-threads-and-the-gpu) for what it takes and how fast it
+is.

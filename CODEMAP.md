@@ -32,6 +32,7 @@ src/beamtracer/
     fields.py, fields3d.py       staggered E, axisymmetric B of solenoids, surface fields
     refinement.py, refinement3d.py   refined boxes: patches, composite layout, patched E
     adaptive.py                  places refined boxes where the field changes fastest
+    device.py                    the device of a compiled trace: the host (Pyccel) or a GPU (CuPy)
     tracer.py                    BeamTracer (2D): beams, NumPy and compiled tracing, deposit
     tracer3d.py                  BeamTracer3D: 3D tracing (kernel only)
     vlasov.py                    vlasov_iterate: solve, trace, deposit, mix, repeat
@@ -130,8 +131,12 @@ fragmentation or current deposit (`_use_compiled` lists the reasons). Otherwise 
 `_trace_numpy`, a vectorised loop over steps that calls `fields()` (the
 `staggered_field_2d` kernel inside `StaggeredElectricField`), `_rk4` or `_boris` (the Boris
 kick is mpiparticles' `boris_velocity`), the charge changes and the deposit
-(`deposit_trajectories_2d` kernel). In 3D, `BeamTracer3D.trace` always calls the
-`trace_trajectories_3d` kernel (its Pyccel source runs as Python without Pyccel).
+(`deposit_trajectories_2d` kernel). With `device="gpu"` (`tracer_device` in the config)
+`_trace_compiled` keeps its arrays on the device (`solver/device.py`) and the kernel runs its
+CUDA version: the same steps in the same double precision, the node charges, statuses and
+plane crossings copied back at the end. In 3D, `BeamTracer3D.trace` always calls the
+`trace_trajectories_3d` kernel, on the host or (with the device) on the GPU (its Pyccel
+source runs as Python without Pyccel).
 
 **Kernels.** Each folder in `kernels/` holds one kernel; its `__init__.py` does
 `kernel = KERNEL_PACKAGE.from_folder(__name__)` (`cunumpy.kernels.KernelPackage("beamtracer")`
@@ -176,6 +181,7 @@ designs from the `Record` and the others serially or in a `WorkerPool`.
 - The equations of motion, integrators, relativistic motion -> `solver/tracer.py:
   acceleration`, `_rk4`, `_boris`, `_kick`; compiled: `kernels/trace_trajectories_2d/trace_trajectories_2d_pyccel.py`.
 - Why a run is not using the compiled tracer -> `solver/tracer.py: BeamTracer._use_compiled`.
+- Why a trace is on the GPU, or not -> `solver/device.py: gpu_available`, `tracer.device`.
 - Space-charge deposit -> `solver/tracer.py: _deposit`, `kernels/deposit_trajectories_2d/`.
 - Beam sampling at the emitter -> `solver/tracer.py: beam_with_energy`, `_gaussian_samples`;
   3D `solver/tracer3d.py: beam_on_surface`; `model.py: _particles`.
@@ -243,6 +249,10 @@ designs from the `Record` and the others serially or in a `WorkerPool`.
 - The compiled 2D tracer applies only to the solved E alone; anything else silently uses the
   slower NumPy tracer unless `compiled=True` is forced (then it raises).
 - `self_magnetic_field` in 2D needs the NumPy tracer (current deposit).
+- `tracer_device="gpu"` needs CuPy and a CUDA GPU, and the compiled tracer's conditions (the
+  solved E alone); it traces in double precision, the field solve and the MPI exchanges stay
+  on the host, so it is several times the Pyccel tracer on all cores but about two orders of
+  magnitude the NumPy one (`benchmarks/tracer_speed.py` times the three).
 - Kernels compile on first host call into `BEAMTRACER_KERNEL_CACHE` (default
   `~/.cache/beamtracer/kernels`); `BEAMTRACER_OPENMP=0` builds serial; `OMP_NUM_THREADS`
   sets the threads of the compiled tracer. Metal kernels compute in float32.
