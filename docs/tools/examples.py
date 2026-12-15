@@ -15,9 +15,7 @@ from pathlib import Path
 DOCS = Path(__file__).resolve().parents[1]
 
 # The MDX escaping of the theme's notebook tool (installed with the npm packages)
-sys.path.insert(
-    0, str(DOCS / "node_modules" / "@max-models" / "maxpages" / "tools")
-)
+sys.path.insert(0, str(DOCS / "node_modules" / "@max-models" / "maxpages" / "tools"))
 from notebooks import sanitize_markdown  # noqa: E402
 
 ROOT = DOCS.parent
@@ -28,8 +26,7 @@ PUBLIC = DOCS / "public" / "example-scripts"
 # site-root path of PUBLIC; the PlotlyFigure component adds the base path
 URL = "/example-scripts"
 PLOTLY_FIGURE = (
-    "import PlotlyFigure from "
-    "'@max-models/maxpages/components/PlotlyFigure.astro';"
+    "import PlotlyFigure from '@max-models/maxpages/components/PlotlyFigure.astro';"
 )
 
 
