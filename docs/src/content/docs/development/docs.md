@@ -28,7 +28,7 @@ modules. A new example or a module with method cards gets a line in its section 
 
 The configuration (`defineDocs` in `docs/astro.config.mjs`), the look, the header, the notebook
 tool and the build workflow come from the shared
-[starlight-theme](https://github.com/max-models/starlight-theme) of the max-models projects;
+[starlight-theme](https://github.com/max-models/maxpages) of the max-models projects;
 change them there, and update the version in `docs/package.json` and
 `.github/workflows/docs.yml` to pick up a new release.
 
