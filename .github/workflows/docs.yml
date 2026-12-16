@@ -26,7 +26,7 @@ jobs:
     with:
       # the live demo (docs/src/components/beamtracer_demo.py): wheels for Pyodide
       pyodide: true
-      # the neutralizer example needs carafe
+      # the neutralizer example needs globalplasma
       extras: docs neutralizer
       # one OpenMP thread for the notebooks (set for the later steps of the job)
       pre-notebooks: |

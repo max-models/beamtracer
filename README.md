@@ -18,7 +18,7 @@ cylindrical `(x, r)` geometry. `BeamOptics` converges the beam by a
 Vlasov iteration (solve the field, trace the beam, deposit its space
 charge, repeat); `beamtracer.neutralizer` couples the traced beam to a
 global model of the plasma it makes in a neutralizer
-([carafe](https://github.com/max-models/carafe)): ITER’s gas
+([fluidplasma](https://github.com/max-models/fluidplasma)): ITER’s gas
 neutralizer, or the beam-driven plasma neutralizer with magnetic cusps
 studied for DEMO. The tracer is a compiled kernel that follows every
 trajectory from start to end (Pyccel with OpenMP threads, or CUDA), and
@@ -49,7 +49,7 @@ uv:
 uv sync
 ```
 
-The `neutralizer` extra installs carafe, `examples` the plotting
+The `neutralizer` extra installs globalplasma, `examples` the plotting
 libraries of the examples, and `test`, `docs` and `dev` the test runner,
 the documentation tooling and the linters:
 

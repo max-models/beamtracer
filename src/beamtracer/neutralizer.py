@@ -1,7 +1,7 @@
 """A neutralizer: beam trajectories through the channel, coupled to the plasma they make.
 
 The plasma the beam makes in a neutralizer channel is a global model of the channel
-(`carafe.neutralizer.Neutralizer`, which also holds the channel, the
+(`globalplasma.neutralizer.Neutralizer`, which also holds the channel, the
 beam and its cross sections). Without magnetic cusps (``cusp=None``) the channel is a
 gas neutralizer as in ITER's injectors, whose weak plasma hardly matters; with cusps
 it is the beam-driven plasma neutralizer studied for DEMO, whose confined plasma
@@ -19,9 +19,9 @@ the walls early feed the plasma less. The two are iterated to a fixed point
 
 The trace gives what the global model cannot: the transmission of each charge
 state to the exit, the beam lost on the walls, and the divergence of the
-neutrals. It needs ``carafe``::
+neutrals. It needs ``globalplasma``::
 
-    pip install "beamtracer[neutralizer]"
+    uv pip install "beamtracer[neutralizer]"
 
 The module was ``picnic.neutralizer``.
 """
@@ -46,20 +46,20 @@ from beamtracer.model import BeamOptics
 from beamtracer.sections import FieldBCs, FieldBoundaryCondition, GridParams
 
 if TYPE_CHECKING:
-    from carafe import GlobalState
-    from carafe.neutralizer import Neutralizer, NeutralizerResult
+    from globalplasma import GlobalState
+    from globalplasma.neutralizer import Neutralizer, NeutralizerResult
 
 __all__ = ["NeutralizerChannel", "TracedNeutralizer"]
 
 
-def _carafe():
+def _globalplasma():
     try:
-        import carafe.neutralizer
+        import globalplasma.neutralizer
     except ImportError as error:  # pragma: no cover - optional dependency
         raise ImportError(
-            "beamtracer.neutralizer needs carafe: pip install 'beamtracer[neutralizer]'"
+            "beamtracer.neutralizer needs globalplasma: uv pip install 'beamtracer[neutralizer]'"
         ) from error
-    return carafe.neutralizer
+    return globalplasma.neutralizer
 
 
 @dataclass
@@ -106,10 +106,12 @@ class TracedNeutralizer:
     assumptions=(
         r"the channel's section in $(x, y)$, planar per metre of the height $H$; grounded walls at $y = \pm w/2$; the beam of width $w_b$ enters as negative ions, centred",
         r"rms divergence $\theta = \sigma_\perp / v_0$, hence $T_\perp = 2 E \theta^2$; the space charge reduced by the plasma's `compensation`",
-        r"the gas target at the plasma's gas target density, the plasma target at its electron density; the plasma model (carafe) takes the path fractions in place of fractions averaged along the axis",
+        r"the gas target at the plasma's gas target density, the plasma target at its electron density; the plasma model (globalplasma) takes the path fractions in place of fractions averaged along the axis",
         r"$\omega$ = `relaxation` (0.7); at most `max_iterations`, the last state returned with `converged=False` and no warning",
     ),
-    references=("[carafe](https://github.com/max-models/carafe) `neutralizer`",),
+    references=(
+        "[globalplasma](https://github.com/max-models/globalplasma) `neutralizer`",
+    ),
     components=(
         "beamtracer.model.BeamOptics",
         "beamtracer.solver.charge_changing.ChargeChanging",
@@ -190,7 +192,7 @@ class NeutralizerChannel:
         ):
             raise ValueError("cell must divide the channel's length and width")
         grounded = FieldBoundaryCondition.dirichlet(0.0)
-        from carafe.neutralizer import BeamCrossSections
+        from globalplasma.neutralizer import BeamCrossSections
 
         data = (
             n.data.at(beam.energy) if isinstance(n.data, BeamCrossSections) else n.data
@@ -264,7 +266,7 @@ class NeutralizerChannel:
 
     def solve(self) -> TracedNeutralizer:
         """Iterate the traced beam and the plasma to a fixed point."""
-        _carafe()
+        _globalplasma()
         n = self.neutralizer
         axis = n.solve()
         state = axis.plasma
