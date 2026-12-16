@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.10"
 resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'win32'",
@@ -296,6 +296,7 @@ amg = [
 dev = [
     { name = "astropy", version = "6.1.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "astropy", version = "8.0.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "globalplasma", extra = ["cr"] },
     { name = "griffe" },
     { name = "ipykernel", version = "7.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "ipykernel", version = "7.4.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
@@ -307,7 +308,6 @@ dev = [
     { name = "nbclient" },
     { name = "nbformat" },
     { name = "opencr" },
-    { name = "plasma-carafe", extra = ["cr"] },
     { name = "plasma-plots", extra = ["web"] },
     { name = "plotly" },
     { name = "pre-commit" },
@@ -337,15 +337,15 @@ examples = [
     { name = "plotly" },
 ]
 neutralizer = [
+    { name = "globalplasma", extra = ["cr"] },
     { name = "opencr" },
-    { name = "plasma-carafe", extra = ["cr"] },
 ]
 test = [
     { name = "astropy", version = "6.1.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "astropy", version = "8.0.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "globalplasma", extra = ["cr"] },
     { name = "methodcard", extra = ["symbolic"] },
     { name = "opencr" },
-    { name = "plasma-carafe", extra = ["cr"] },
     { name = "pyamg" },
     { name = "pyccel" },
     { name = "pytest" },
@@ -359,6 +359,7 @@ requires-dist = [
     { name = "beamtracer", extras = ["amg", "neutralizer"], marker = "extra == 'test'" },
     { name = "beamtracer", extras = ["docs", "examples", "test"], marker = "extra == 'dev'" },
     { name = "cunumpy", git = "https://github.com/max-models/cunumpy?branch=devel" },
+    { name = "globalplasma", extras = ["cr"], marker = "extra == 'neutralizer'", git = "https://github.com/max-models/globalplasma?branch=devel" },
     { name = "griffe", marker = "extra == 'docs'" },
     { name = "ipykernel", marker = "extra == 'docs'" },
     { name = "jupyterlab", marker = "extra == 'dev'" },
@@ -375,7 +376,6 @@ requires-dist = [
     { name = "numpy" },
     { name = "opencr", marker = "extra == 'neutralizer'", git = "https://github.com/max-models/opencr?branch=devel" },
     { name = "patchwork-amr", git = "https://github.com/max-models/patchwork?branch=devel" },
-    { name = "plasma-carafe", extras = ["cr"], marker = "extra == 'neutralizer'", git = "https://github.com/max-models/carafe?branch=devel" },
     { name = "plasma-plots", marker = "extra == 'examples'", git = "https://github.com/max-models/plasma-plots?branch=devel" },
     { name = "plasma-plots", extras = ["web"], marker = "extra == 'docs'", git = "https://github.com/max-models/plasma-plots?branch=devel" },
     { name = "plasmacoll", git = "https://github.com/max-models/plasmacoll?branch=devel" },
@@ -1441,6 +1441,29 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/02/01/248d44fbda9e78fa1a7b5a475194bef4c4a3e285db286419f3bb42f2efdf/fqdn-1.6.0.tar.gz", hash = "sha256:e39bf62e2a9481aa2cb780554fdfd944dd8ee5f230eb831684d539cbafed8de2", size = 130737, upload-time = "2026-09-28T05:43:35.482Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/15/d5/a8f9149b97cced9e1f4bff92ff0b6206120e2c853ae774d7020d6ecd8fa8/fqdn-1.6.0-py3-none-any.whl", hash = "sha256:6c793c312ccfa29981e1135b3ef5e1277ebe639731a6b0f7350d90e96e63f0b4", size = 12569, upload-time = "2026-09-28T05:43:33.951Z" },
+]
+
+[[package]]
+name = "globalplasma"
+version = "0.1.0"
+source = { git = "https://github.com/max-models/globalplasma?branch=devel#c7b8a97b5e1c50a7072de58dc9ee2bf26139fc0d" }
+dependencies = [
+    { name = "methodcard" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
+    { name = "numpy", version = "2.5.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "plasmacoll", extra = ["xarray"] },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
+    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "scope-profiler" },
+    { name = "xarray", version = "2025.6.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "xarray", version = "2026.9.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+]
+
+[package.optional-dependencies]
+cr = [
+    { name = "opencr" },
 ]
 
 [[package]]
@@ -3451,29 +3474,6 @@ wheels = [
 ]
 
 [[package]]
-name = "plasma-carafe"
-version = "0.1.0"
-source = { git = "https://github.com/max-models/carafe?branch=devel#b933eb9534fd80a0375d8477ac513b57ef5b8cd8" }
-dependencies = [
-    { name = "methodcard" },
-    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
-    { name = "numpy", version = "2.5.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "plasmacoll" },
-    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
-    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "scope-profiler" },
-    { name = "xarray", version = "2025.6.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "xarray", version = "2026.9.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-]
-
-[package.optional-dependencies]
-cr = [
-    { name = "opencr" },
-]
-
-[[package]]
 name = "plasma-plots"
 version = "0.2.5"
 source = { git = "https://github.com/max-models/plasma-plots?branch=devel#66c191ac93f6eae053239411a39cc5d118226f97" }
@@ -3497,7 +3497,7 @@ web = [
 [[package]]
 name = "plasmacoll"
 version = "0.6.0"
-source = { git = "https://github.com/max-models/plasmacoll?branch=devel#411ed9f0622fa50f34dcd2c1c1e41605e42c565a" }
+source = { git = "https://github.com/max-models/plasmacoll?branch=devel#dcee86145ea1598b6097ed1d037a0efb490b0370" }
 dependencies = [
     { name = "cunumpy" },
     { name = "methodcard" },
@@ -3506,6 +3506,12 @@ dependencies = [
     { name = "numpy", version = "2.5.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "pyccel", marker = "sys_platform != 'emscripten'" },
     { name = "scope-profiler" },
+]
+
+[package.optional-dependencies]
+xarray = [
+    { name = "xarray", version = "2025.6.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "xarray", version = "2026.9.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
 
 [[package]]
