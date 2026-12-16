@@ -6,7 +6,7 @@ and field maps, and charge changes of a fast beam in a gas or plasma. It works o
 `(x, y)` or cylindrical `(x, r)` grids, and on 3D `(x, y, z)` grids with fewer features.
 It builds on patchwork (the field solve), cunumpy (the kernels), mpiparticles (the Boris
 step), mpifield (`Field` outputs), maybempi, plasmacoll (cross sections, decays, units),
-simgeometry (electrode shapes), takeout (field maps), methodcard and scope-profiler. carafe
+simgeometry (electrode shapes), takeout (field maps), methodcard and scope-profiler. fluidplasma
 is optional, for `beamtracer.neutralizer`. picnic uses beamtracer through its `beamtracer`
 extra, in tests and examples that compare its PIC results with `BeamOptics`.
 
@@ -23,7 +23,7 @@ src/beamtracer/
   steering.py          steering_response, SteeringResponse: a beamlet's centroid kick per perturbation
   neighbours.py        neighbour_kernel, NeighbourKernel, aperture_plate: the push of neighbouring beamlets
   assembly.py          whole_grid, GridBeam: the beam of a whole grid from the models of one aperture
-  neutralizer.py       NeutralizerChannel: BeamOptics coupled to carafe's neutralizer global model
+  neutralizer.py       NeutralizerChannel: BeamOptics coupled to globalplasma's neutralizer global model
   electrospray.py      emitter tips: exact hyperboloid field, apex emission, emitter diagnostics
   _profiling.py        the scope-profiler tag "beamtracer"
   solver/
@@ -87,7 +87,7 @@ scripts/check_pypi_dependencies.py   CI check that main uses PyPI dependencies o
 | `SourceMap` | `apertures.py` | The state of every aperture of an `ApertureGrid` from fields over the grid (cell averages), and its current. |
 | `BeamletLibrary`, `beamlet_moments` | `apertures.py` | Beamlets traced on a tensor grid of states, interpolated: moments multilinearly, the nearest point's markers mapped onto them; `to_dataset`/`from_dataset`. |
 | `BeamMoments`, `plane_moments`, `mismatch` | `solver/diagnostics.py` | Current-weighted moments at a plane. |
-| `NeutralizerChannel`, `TracedNeutralizer` | `neutralizer.py` | Fixed-point iteration between a traced channel and carafe's `Neutralizer` (`solve()`). |
+| `NeutralizerChannel`, `TracedNeutralizer` | `neutralizer.py` | Fixed-point iteration between a traced channel and globalplasma's `Neutralizer` (`solve()`). |
 | `Markers`, `ApertureGrid`, `Duct`, `FieldRegion`, `Calorimeter`, `beamline_summary` | `beamline.py` | 3D markers after the accelerator; straight-line duct with reionization; Boris push in static fields (residual-ion dump, stray field); calorimeter power maps and fits. |
 | `HyperboloidField`, `tip_facing_plane`, `emitter_and_extractor`, `ApexEmissionParams`, `FieldEvaporation`, `emitter_performance`, `secondary_electrons` | `electrospray.py` | Electrospray emitters: geometry, emission, diagnostics. |
 | `Design`, `Problem`, `Evaluation`, `optimize`, `scan`, `recheck`, `Record` | `optimization/` | Model-agnostic design search; `EinzelLens`, `NegativeIonBeamlet`, `Emitter` are the problems. |
@@ -153,7 +153,7 @@ every rank all plane crossings, statuses and trajectories. No GPU path in the so
 
 **Beamline and neutralizer.** `neutralizer.py` builds a planar `BeamOpticsConfig` of the
 channel (`NeutralizerChannel.beam_config`), traces it with charge-state fractions, feeds the
-path-integrated fractions to carafe's global model, and iterates (`solve`). `beamline.py`
+path-integrated fractions to globalplasma's global model, and iterates (`solve`). `beamline.py`
 starts where tracing ends: `beamlet_markers` turns a 2D beamlet into 3D `Markers`,
 `ApertureGrid.markers` copies it to every aperture (or places a beamlet and a power of its
 own at each: `ApertureGrid.beamlets`), `FieldRegion.trace` and `Duct.trace`
@@ -214,7 +214,7 @@ designs from the `Record` and the others serially or in a `WorkerPool`.
   the `ConvergenceProblem`s defined next to the code). `test_mpi.py` starts `mpirun` with two
   ranks and is skipped without it. Some tests reuse the set-ups of IBSimu examples (`test_compiled_tracer.py`).
 - `src/beamtracer/examples/`: three full examples run as modules (`beam_optics_extraction_2d`,
-  `negative_ion_extraction_optics`, `neutralizer_channel_2d`, the last needs carafe).
+  `negative_ion_extraction_optics`, `neutralizer_channel_2d`, the last needs globalplasma).
 - `examples/`: scripts made into docs pages by `docs/tools/examples.py`
   (`einzel_lens_design_map.py` reads `examples/data/*.jsonl`).
 - `tutorials/`: the docs notebooks (`index.ipynb` lists them by section); the optimisation
@@ -261,5 +261,5 @@ designs from the `Record` and the others serially or in a `WorkerPool`.
   importable module-level functions, not defined in a notebook or `__main__`.
 - `sections.py` reads and writes the same configuration-file sections as picnic, so a picnic
   `BeamOptics` configuration file is a beamtracer one.
-- `opencr` is in the `neutralizer` extra but not imported by the package; carafe is
+- `opencr` is in the `neutralizer` extra but not imported by the package; globalplasma is
   imported lazily inside `neutralizer.py`.

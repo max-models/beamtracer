@@ -7,6 +7,7 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The neutralizer model now comes from globalplasma (the `neutralizer` extra installs `globalplasma[cr]`) instead of carafe.
 - `Markers.to_dataset` writes takeout's beam markers 2.0: the `mass` attribute is a list,
   one mass per charge state.
 - The markers at the port follow takeout's beam-marker layout: `Markers.to_dataset(mass,
