@@ -29,6 +29,7 @@ from beamtracer.config import (
     Solenoid,
     SpaceChargeCompensation,
     UniformField,
+    VolumeSource,
 )
 from beamtracer.model import BeamOptics
 from beamtracer.sections import (
@@ -66,6 +67,7 @@ __all__ = [
     "ObjectParams",
     "ParticleBeam",
     "ShapeParams",
+    "VolumeSource",
     "Solenoid",
     "AdaptiveRefinementParams",
     "RefinementParams",

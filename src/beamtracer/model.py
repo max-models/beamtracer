@@ -34,8 +34,10 @@ from beamtracer.config import (
     BeamOpticsConfig,
     BeamSpecies,
     BeamSpecies3D,
+    ExtractionPlasma,
     NegativeExtractionPlasma,
     ParticleBeam,
+    VolumeSource,
 )
 from beamtracer.sections import ObjectParams
 from beamtracer.solver import (
@@ -62,6 +64,7 @@ from beamtracer.solver.adaptive import AdaptiveRefinement
 from beamtracer.solver.fragmentation import NeutralFragments
 from beamtracer.solver.mesh3d import FACES_3D, Electrode3D, IonOpticsMesh3D
 from beamtracer.solver.refinement import PatchedElectricField, Refinement
+from beamtracer.solver.tracer import _gaussian_samples
 from beamtracer.solver.tracer3d import BeamTracer3D, beam_on_surface
 
 _FACES = {
@@ -124,6 +127,82 @@ def _trajectories(beam: ParticleBeam, number: int) -> BeamParticles:
     )
 
 
+def _check_mirror(bc: Any, what: str) -> None:
+    """Raise unless the face condition ``bc`` is a zero normal derivative."""
+    samples = np.linspace(0.0, 1.0, 5)
+    derivative = bc.evaluate(x=samples, y=samples, z=0.0 * samples, t=0.0)
+    if bc.bc_type != "neumann" or np.any(np.asarray(derivative) != 0.0):
+        raise ValueError(f"{what} needs a zero normal derivative")
+
+
+@method(
+    equations={
+        "births": r"I_i = I\, \frac{w_i}{\sum_k w_k}, \qquad w_i = e^{(\phi(\mathbf x_i) - U_p) / T_e}\, V_i, \qquad I = J A",
+        "density": r"\rho_e = \frac{J}{0.4258\, c_s}, \qquad c_s = \sqrt{q T_e / m}",
+    },
+    assumptions=(
+        r"ions born at the cell centres $\mathbf x_i$ of a regular grid over the source box, moving along $+x$ with a small energy and an optional Maxwellian spread; $V_i$ the cell volume ($\propto r_i$ in cylindrical geometry), none in an electrode",
+        r"the birth rate follows the Boltzmann electrons, as ionisation by them (Tonks and Langmuir, Phys. Rev. 34, 1929); $A$ the box's section across $x$",
+        r"$\rho_e$ the plasma density at the symmetry plane of a planar Tonks--Langmuir plasma of flux $J$ (Harrison and Thompson 1959), when the `ExtractionPlasma` gives none",
+    ),
+)
+def volume_births(
+    beam: VolumeSource,
+    mesh: Any,
+    potential: np.ndarray | None,
+    plasma: ExtractionPlasma,
+    species: int,
+) -> tuple[BeamParticles, float]:
+    """Return the ions a `VolumeSource` gives birth to in ``potential`` and their density.
+
+    ``potential`` [V] on the nodes of ``mesh`` (an `IonOpticsMesh`); ``None`` is a uniform
+    birth rate. The density is the Tonks--Langmuir charge density [C/m^3] of the source.
+    """
+    from scipy.interpolate import RegularGridInterpolator
+
+    (x0, y0), (x1, y1) = beam.lower, beam.upper
+    nx, ny = beam.num_particles
+    xc = x0 + (x1 - x0) * (np.arange(nx) + 0.5) / nx
+    yc = y0 + (y1 - y0) * (np.arange(ny) + 0.5) / ny
+    px, py = (a.ravel() for a in np.meshgrid(xc, yc, indexing="ij"))
+    weight = np.where(mesh.inside_solid(px, py) >= 0, 0.0, 1.0)
+    if mesh.cylindrical:
+        weight = weight * py
+        total = beam.current_density * np.pi * (y1**2 - y0**2)
+    else:
+        total = beam.current_density * (y1 - y0)
+    if potential is not None:
+        phi = RegularGridInterpolator(
+            (mesh.x, mesh.y), potential, bounds_error=False, fill_value=None
+        )(np.stack([px, py], axis=1))
+        exponent = (phi - plasma.plasma_potential) / plasma.electron_temperature
+        weight = weight * np.exp(np.minimum(exponent, 50.0))
+    keep = weight > 0.0
+    if not np.any(keep):
+        raise ValueError(f"the VolumeSource {beam.name!r} lies inside the electrodes")
+    weight, px, py = weight[keep], px[keep], py[keep]
+    n = px.size
+    q = beam.charge * constants.e
+    m = beam.mass * constants.atomic_mass
+    speed = float(np.sqrt(2.0 * q * beam.energy / m))
+    velocity = np.zeros((3, n))
+    velocity[0] = speed
+    if beam.temperature > 0.0:
+        spread = float(np.sqrt(q * beam.temperature / m))
+        velocity = velocity + spread * _gaussian_samples(n, "sobol").T
+        if not mesh.cylindrical:
+            velocity[2] = 0.0
+    particles = BeamParticles(
+        position=np.stack([px, py, np.zeros(n)], axis=0),
+        velocity=velocity,
+        charge=np.full(n, q),
+        mass=np.full(n, m),
+        current=total * weight / weight.sum(),
+        species=np.full(n, species, dtype=np.int32),
+    )
+    return particles, beam.plasma_density(plasma.electron_temperature)
+
+
 @method(
     equations={
         "poisson": r"\nabla^2 \phi = -\frac{\rho_b + \rho_p}{\varepsilon_0}",
@@ -176,15 +255,10 @@ class BeamOptics:
             if bc.bc_type == "periodic":
                 raise ValueError("BeamOptics does not support periodic walls")
             if self.config.symmetry_plane and face == "y_min":
-                samples = np.linspace(0.0, 1.0, 5)
-                derivative = bc.evaluate(
-                    x=samples, y=0.0 * samples, z=0.0 * samples, t=0.0
-                )
-                if bc.bc_type != "neumann" or np.any(np.asarray(derivative) != 0.0):
-                    raise ValueError(
-                        "with symmetry_plane the y lower face needs a zero normal derivative"
-                    )
+                _check_mirror(bc, "with symmetry_plane the y lower face")
                 continue  # the symmetry plane: the mesh's default face
+            if face in self.config.mirror_faces:
+                _check_mirror(bc, f"the mirror face {face}")
 
             def value(x, y, bc=bc):
                 return np.asarray(bc.evaluate(x=x, y=y, z=0.0 * x, t=0.0), dtype=float)
@@ -488,6 +562,7 @@ class BeamOptics:
             ),
             fragmentation=fragmentation,
             device=config.tracer_device,
+            mirror_faces=config.mirror_faces,
         )
         self.tracer.stream = self.rank  # every rank its own analog charge changes
 
@@ -594,11 +669,14 @@ class BeamOptics:
             planar=not self.mesh.cylindrical,
         )
 
-    def _particles(self, update: bool = True) -> tuple[BeamParticles, float]:
+    def _particles(
+        self, potential: np.ndarray | None = None, update: bool = True
+    ) -> tuple[BeamParticles, float]:
         """Return this rank's share of the beams and the total ``sum J / v``.
 
         With an emission law and ``update``, the emitted current follows the field the
-        tracer has now; otherwise it is the last one.
+        tracer has now; otherwise it is the last one. A `VolumeSource` gives birth to
+        its ions in ``potential`` [V] on the base mesh (uniformly without one).
         """
         parts = []
         j_over_v = 0.0
@@ -634,6 +712,12 @@ class BeamOptics:
                     cylindrical=cylindrical,
                     species=number,
                     relativistic=self.config.relativistic,
+                )
+                j_over_v += jv
+            elif isinstance(beam, VolumeSource):
+                assert isinstance(self.config.plasma, ExtractionPlasma)
+                particles, jv = volume_births(
+                    beam, self.mesh, potential, self.config.plasma, number
                 )
                 j_over_v += jv
             else:

@@ -408,6 +408,47 @@ def _rk4_problem() -> ConvergenceProblem:
     return ConvergenceProblem(error, steps=[0.2, 0.1, 0.05, 0.025])
 
 
+def mirror_back(
+    mesh: IonOpticsMesh, faces: Sequence[str], x: np.ndarray, v: np.ndarray
+) -> np.ndarray:
+    """Mirror the states ``x``, ``v`` ``(3, N)`` beyond the ``faces`` back; return which.
+
+    ``"x_min"``: ``x -> 2 x_0 - x``, ``v_x -> -v_x``; ``"y_min"`` and ``"y_max"`` the same
+    in ``y`` (planar), ``"y_max"`` in cylindrical geometry the radius ``r -> 2 r_1 - r``
+    with the radial velocity reversed. The arrays are changed in place.
+    """
+    (x0, y0), (_, y1) = mesh.origin, mesh.upper
+    back = np.zeros(x.shape[1], dtype=bool)
+    if "x_min" in faces:
+        m = x[0] < x0
+        x[0, m] = 2.0 * x0 - x[0, m]
+        v[0, m] = -v[0, m]
+        back |= m
+    if "y_min" in faces and not mesh.cylindrical:
+        m = x[1] < y0
+        x[1, m] = 2.0 * y0 - x[1, m]
+        v[1, m] = -v[1, m]
+        back |= m
+    if "y_max" in faces:
+        if mesh.cylindrical:
+            r = np.hypot(x[1], x[2])
+            m = r > y1
+            if m.any():
+                e1, e2 = x[1, m] / r[m], x[2, m] / r[m]
+                radial = v[1, m] * e1 + v[2, m] * e2
+                v[1, m] -= 2.0 * radial * e1
+                v[2, m] -= 2.0 * radial * e2
+                scale = (2.0 * y1 - r[m]) / r[m]
+                x[1, m] *= scale
+                x[2, m] *= scale
+        else:
+            m = x[1] > y1
+            x[1, m] = 2.0 * y1 - x[1, m]
+            v[1, m] = -v[1, m]
+        back |= m
+    return back
+
+
 @method(
     equations={
         "rk4": r"\mathbf y^{n+1} = \mathbf y^n + \frac{\Delta t}{6}(\mathbf k_1 + 2\mathbf k_2 + 2\mathbf k_3 + \mathbf k_4), \qquad \mathbf y = (\mathbf x, \mathbf v), \quad \dot{\mathbf y} = (\mathbf v, \mathbf a(\mathbf x, \mathbf v))",
@@ -457,6 +498,7 @@ class BeamTracer:
         integrator: str = "rk4",
         relativistic: bool = False,
         speed_of_light: float = constants.c,
+        mirror_faces: Sequence[str] = (),
     ) -> None:
         """Set up the tracer; ``save_trajectories`` keeps every n-th trajectory (0: none).
 
@@ -475,6 +517,12 @@ class BeamTracer:
         the tracer advances their proper velocities ``u = gamma v`` (made from the
         particles' velocities at the start; the plane crossings record ``u / gamma``),
         Boris's step is mpiparticles' relativistic one. ``speed_of_light`` [m/s] is ``c``.
+
+        ``mirror_faces`` (of ``"x_min"``, ``"y_min"`` in planar geometry, ``"y_max"``) are
+        symmetry planes of the trajectories (the field must have a zero normal derivative
+        there): one that ends a step beyond such a face comes back mirrored
+        (`mirror_back`) instead of ending (e.g. the ions of a `beamtracer.VolumeSource`
+        at the middle of the plasma and halfway to the next aperture).
         """
         if not 0.0 < step_fraction <= 1.0:
             raise ValueError(f"step_fraction must be in (0, 1], got {step_fraction}")
@@ -483,6 +531,15 @@ class BeamTracer:
         self.magnetic = magnetic
         self.imposed_electric = imposed_electric
         self.step_fraction = float(step_fraction)
+        #: The faces that mirror the trajectories back.
+        self.mirror_faces = tuple(mirror_faces)
+        allowed = (
+            ("x_min", "y_max") if mesh.cylindrical else ("x_min", "y_min", "y_max")
+        )
+        if any(face not in allowed for face in self.mirror_faces):
+            raise ValueError(
+                f"mirror_faces must be among {allowed}, got {self.mirror_faces}"
+            )
         if integrator not in INTEGRATORS:
             raise ValueError(
                 f"integrator must be one of {INTEGRATORS}, got {integrator!r}"
@@ -1095,6 +1152,8 @@ class BeamTracer:
                     depth_f[ids] = fragmentation.depths(stratum[ids], generation_f[ids])
 
             # Finished trajectories.
+            if self.mirror_faces:
+                mirror_back(mesh, self.mirror_faces, x_new, v_new)
             px, py = self._project(x_new)
             done = np.full(index.size, -1, dtype=np.int8)
             done[px >= x1] = TRANSMITTED
@@ -1388,14 +1447,29 @@ class BeamTracer:
                 active_host = host(active)
                 stat = host(status)
                 paused = active_host[stat[active_host] == _PAUSED]
-                if not paused.size:
+                mirrored = np.zeros(0, dtype=active_host.dtype)
+                if self.mirror_faces:
+                    # across a symmetry plane: mirrored, and on
+                    ended = active_host[
+                        ((stat[active_host] == BACKWARD) | (stat[active_host] == WALL))
+                        & (host(steps)[active_host] < self.max_steps)
+                    ]
+                    if ended.size:
+                        xh, vh = host(x), host(v)
+                        xe, ve = xh[:, ended], vh[:, ended]
+                        back = mirror_back(mesh, self.mirror_faces, xe, ve)
+                        mirrored = ended[back]
+                        xh[:, ended], vh[:, ended] = xe, ve
+                        x, v = device(xh), device(vh)
+                        stat[mirrored] = _ALIVE
+                if not paused.size and not mirrored.size:
                     break
                 hit = mesh.inside_solid(*self._project(host(x[:, device(paused)])))
                 inside = hit >= 0
                 stat[paused[inside]] = ELECTRODE
                 el = host(electrode)
                 el[paused[inside]] = hit[inside]
-                active_host = paused[~inside]
+                active_host = np.sort(np.concatenate([paused[~inside], mirrored]))
                 stat[active_host] = _ALIVE
                 status, electrode = device(stat), device(el)
                 active = device(active_host)
