@@ -168,10 +168,11 @@ class ParticleBeam:
         return len(self.current)
 
 
-#: The Tonks--Langmuir plasma density at the source's symmetry plane over the ion flux
-#: ``n_0 = Gamma / (0.4258 c_s)`` of a planar source following the electrons
-#: (Harrison and Thompson, Proc. Phys. Soc. 74, 1959: ``e phi_s = -0.854 T_e``).
-TONKS_LANGMUIR_FLUX = 0.4258
+#: The ion flux of a planar Tonks--Langmuir plasma (cold ions, born at the rate of the
+#: Boltzmann electrons) over ``n_0 c_s``, ``n_0`` its density at the symmetry plane:
+#: Harrison and Thompson's 0.3444 in their speed unit ``sqrt(2) c_s`` (Proc. Phys. Soc. 74,
+#: 1959; sheath edge at ``e phi_s = -0.854 T_e``, ``nu L / c_s = 0.572``).
+TONKS_LANGMUIR_FLUX = 0.4871
 
 
 @dataclass(frozen=True)
@@ -184,12 +185,13 @@ class VolumeSource:
     and a Maxwellian spread of ``temperature`` [eV] in every direction (quasi-random,
     the same on every call); births in an electrode are dropped. The birth rate per volume follows the
     Boltzmann electrons of the `ExtractionPlasma`, ``S ~ exp((phi - U_p) / T_e)``
-    (ionisation by them), normalised so that the ions born give ``current_density``
+    (ionisation by them; ``profile="uniform"`` instead births them evenly, independent
+    of the field, so the box should end at the plasma grid), normalised so that the ions born give ``current_density``
     [A/m^2] over the box's section across ``x`` (a strip per unit depth, or the disc or
     ring from ``lower[1]`` to ``upper[1]``). The ions accelerate in the presheath they
     make with the electrons and reach the sheath at the Bohm speed, wherever the field
     puts the meniscus: it can retreat into the plasma. An `ExtractionPlasma` with
-    ``rho_e=None`` takes the Tonks--Langmuir density ``J / (0.4258 c_s)``,
+    ``rho_e=None`` takes the Tonks--Langmuir density ``J / (0.4871 c_s)``,
     ``c_s = sqrt(e T_e / m)``. ``charge`` [e], ``mass`` [u]; Quantities or strings too.
     """
 
@@ -202,6 +204,7 @@ class VolumeSource:
     energy: float = unit_field("eV", 0.05)
     temperature: float = unit_field("eV", 0.0)
     num_particles: tuple[int, int] = (40, 40)
+    profile: str = "electrons"
 
     def __post_init__(self) -> None:
         """Convert the units and check the values."""
@@ -220,9 +223,13 @@ class VolumeSource:
             raise ValueError("mass, energy and charge must be positive")
         if self.temperature < 0.0:
             raise ValueError("temperature must not be negative")
+        if self.profile not in ("electrons", "uniform"):
+            raise ValueError(
+                f"profile must be 'electrons' or 'uniform', got {self.profile!r}"
+            )
 
     def plasma_density(self, electron_temperature: float) -> float:
-        """The Tonks--Langmuir charge density ``J / (0.4258 c_s)`` [C/m^3]."""
+        """The Tonks--Langmuir charge density ``J / (0.4871 c_s)`` [C/m^3]."""
         m = self.mass * constants.atomic_mass
         c_s = float(np.sqrt(self.charge * constants.e * electron_temperature / m))
         return self.current_density / (TONKS_LANGMUIR_FLUX * c_s)

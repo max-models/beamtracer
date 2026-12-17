@@ -67,6 +67,8 @@ def test_volume_source_checks_its_values() -> None:
         VolumeSource("H+", 1.0, (0.0, 0.0), (1.0, 1.0), energy=0.0)
     with pytest.raises(ValueError, match="temperature"):
         VolumeSource("H+", 1.0, (0.0, 0.0), (1.0, 1.0), temperature=-1.0)
+    with pytest.raises(ValueError, match="profile"):
+        VolumeSource("H+", 1.0, (0.0, 0.0), (1.0, 1.0), profile="ions")
     source = VolumeSource("H+", "10 A/m2", ("0 mm", "0 mm"), ("1 mm", "2 mm"))
     assert source.upper == pytest.approx((1e-3, 2e-3))
 
@@ -137,6 +139,12 @@ def test_births_carry_the_current_and_follow_the_electrons(geometry: str) -> Non
     assert ratio == pytest.approx(np.exp(1.0), rel=0.02)
     uniform, _ = volume_births(source, mesh, None, plasma, 0)
     assert uniform.current.sum() == pytest.approx(10.0 * area)
+    # a uniform profile ignores the potential: the same births as with none
+    flat = VolumeSource(
+        "H+", 10.0, (0.0, 0.0), (2e-3, 1e-3), num_particles=(20, 10), profile="uniform"
+    )
+    fixed, _ = volume_births(flat, mesh, potential, plasma, 0)
+    assert fixed.current == pytest.approx(uniform.current)
     with pytest.raises(ValueError, match="inside the electrodes"):
         volume_births(
             VolumeSource("H+", 1.0, (1.6e-3, 0.0), (1.9e-3, 1e-3)),

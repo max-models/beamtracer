@@ -138,7 +138,7 @@ def _check_mirror(bc: Any, what: str) -> None:
 @method(
     equations={
         "births": r"I_i = I\, \frac{w_i}{\sum_k w_k}, \qquad w_i = e^{(\phi(\mathbf x_i) - U_p) / T_e}\, V_i, \qquad I = J A",
-        "density": r"\rho_e = \frac{J}{0.4258\, c_s}, \qquad c_s = \sqrt{q T_e / m}",
+        "density": r"\rho_e = \frac{J}{0.4871\, c_s}, \qquad c_s = \sqrt{q T_e / m}",
     },
     assumptions=(
         r"ions born at the cell centres $\mathbf x_i$ of a regular grid over the source box, moving along $+x$ with a small energy and an optional Maxwellian spread; $V_i$ the cell volume ($\propto r_i$ in cylindrical geometry), none in an electrode",
@@ -171,7 +171,7 @@ def volume_births(
         total = beam.current_density * np.pi * (y1**2 - y0**2)
     else:
         total = beam.current_density * (y1 - y0)
-    if potential is not None:
+    if potential is not None and beam.profile == "electrons":
         # a box past the mesh takes the potential of its edge
         points = np.stack(
             [np.clip(px, mesh.x[0], mesh.x[-1]), np.clip(py, mesh.y[0], mesh.y[-1])],
