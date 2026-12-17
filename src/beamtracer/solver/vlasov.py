@@ -246,7 +246,7 @@ def thin_particles(particles: BeamParticles, stride: int) -> BeamParticles:
 @scope_profiler.profile("beamtracer.vlasov_iterate", tags=PROFILE_TAGS)
 def vlasov_iterate(
     mesh: IonOpticsMesh | IonOpticsMesh3D,
-    make_particles: Callable[[np.ndarray], tuple[BeamParticles, float]],
+    make_particles: Callable[[], tuple[BeamParticles, float]],
     tracer: BeamTracer | BeamTracer3D,
     *,
     iterations: int,
@@ -287,11 +287,9 @@ def vlasov_iterate(
     of the trace before (`beamtracer.solver.self_field`), added to the imposed one; in 2D
     this needs the NumPy tracer.
 
-    ``make_particles(potential)`` returns the beam and its ``sum J / v`` (the beams' charge
-    density magnitude at their start, the density of the Boltzmann plasma species); it is
-    called every iteration with the potential just solved on the base mesh, so every
-    iteration starts from the same beam unless its births follow the potential (a
-    `beamtracer.VolumeSource`). ``tracer`` must already hold the field functions'
+    ``make_particles`` returns the beam and its ``sum J / v`` (the beams' charge density
+    magnitude at their start, the density of the Boltzmann plasma species); it is called
+    every iteration, so every iteration starts from the same beam. ``tracer`` must already hold the field functions'
     owner: its ``electric`` attribute is replaced each iteration.
     """
     if mixing not in ("linear", "anderson"):
@@ -373,7 +371,7 @@ def vlasov_iterate(
             coarse = False
             if mixer is not None:
                 mixer.reset()
-        particles, j_over_v = make_particles(layout.on_base(potential))
+        particles, j_over_v = make_particles()
         if coarse:
             particles = thin_particles(particles, stride)
         trace = tracer.trace(particles)

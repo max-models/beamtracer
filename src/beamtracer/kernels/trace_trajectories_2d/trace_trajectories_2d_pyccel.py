@@ -459,12 +459,14 @@ def trace_trajectories_2d(
                     xlow = origin_x
                     if graded != 0:
                         xlow = x_nodes[0]
-                    if (mirror & 1) != 0 and x0 < xlow:
+                    # the bits by arithmetic: Pyccel writes (mirror & 2) != 0 to C
+                    # without its parentheses, where != binds tighter than &
+                    if mirror % 2 == 1 and x0 < xlow:
                         x0 = 2.0 * xlow - x0
                         v0 = -v0
                         have = 0
                     if cylindrical == 1:
-                        if (mirror & 4) != 0:
+                        if (mirror // 4) % 2 == 1:
                             mr = hypot(x1, x2)
                             if mr > upper_y:
                                 me1 = x1 / mr
@@ -477,11 +479,15 @@ def trace_trajectories_2d(
                                 x2 = x2 * msc
                                 have = 0
                     else:
-                        if (mirror & 2) != 0 and cylindrical == 0 and x1 < origin_y:
+                        if (
+                            (mirror // 2) % 2 == 1
+                            and cylindrical == 0
+                            and x1 < origin_y
+                        ):
                             x1 = 2.0 * origin_y - x1
                             v1 = -v1
                             have = 0
-                        if (mirror & 4) != 0 and x1 > upper_y:
+                        if (mirror // 4) % 2 == 1 and x1 > upper_y:
                             x1 = 2.0 * upper_y - x1
                             v1 = -v1
                             have = 0

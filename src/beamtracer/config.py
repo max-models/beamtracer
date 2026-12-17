@@ -26,7 +26,6 @@ from plasmacoll.units import (
     unit_metadata,
     with_unit,
 )
-from scipy import constants
 from takeout.field_map import OUTSIDE, FieldMap
 
 from beamtracer.sections import (
@@ -166,77 +165,6 @@ class ParticleBeam:
     def __len__(self) -> int:
         """Return the number of trajectories."""
         return len(self.current)
-
-
-#: The ion flux of a planar Tonks--Langmuir plasma (cold ions, born at the rate of the
-#: Boltzmann electrons) over ``n_0 c_s``, ``n_0`` its density at the symmetry plane:
-#: Harrison and Thompson's 0.3444 in their speed unit ``sqrt(2) c_s`` (Proc. Phys. Soc. 74,
-#: 1959; sheath edge at ``e phi_s = -0.854 T_e``, ``nu L / c_s = 0.572``).
-TONKS_LANGMUIR_FLUX = 0.4871
-
-
-@dataclass(frozen=True)
-class VolumeSource:
-    """Positive ions born throughout the plasma: a Tonks--Langmuir presheath (2D grids).
-
-    The ions are born at the centres of a ``num_particles = (n_x, n_y)`` grid of equal
-    cells over the box from ``lower`` to ``upper`` (``(x, y)`` or ``(x, r)`` [m]),
-    moving along ``+x`` with ``energy`` [eV] (small against the electron temperature)
-    and a Maxwellian spread of ``temperature`` [eV] in every direction (quasi-random,
-    the same on every call); births in an electrode are dropped. The birth rate per volume follows the
-    Boltzmann electrons of the `ExtractionPlasma`, ``S ~ exp((phi - U_p) / T_e)``
-    (ionisation by them; ``profile="uniform"`` instead births them evenly, independent
-    of the field, so the box should end at the plasma grid), normalised so that the ions born give ``current_density``
-    [A/m^2] over the box's section across ``x`` (a strip per unit depth, or the disc or
-    ring from ``lower[1]`` to ``upper[1]``). The ions accelerate in the presheath they
-    make with the electrons and reach the sheath at the Bohm speed, wherever the field
-    puts the meniscus: it can retreat into the plasma. An `ExtractionPlasma` with
-    ``rho_e=None`` takes the Tonks--Langmuir density ``J / (0.4871 c_s)``,
-    ``c_s = sqrt(e T_e / m)``. ``charge`` [e], ``mass`` [u]; Quantities or strings too.
-    """
-
-    name: str
-    current_density: float = field(metadata=unit_metadata("A/m2"))
-    lower: tuple[float, float] = field(metadata=unit_metadata("m"))
-    upper: tuple[float, float] = field(metadata=unit_metadata("m"))
-    charge: float = 1.0
-    mass: float = unit_field("u", 1.007276)
-    energy: float = unit_field("eV", 0.05)
-    temperature: float = unit_field("eV", 0.0)
-    num_particles: tuple[int, int] = (40, 40)
-    profile: str = "electrons"
-
-    def __post_init__(self) -> None:
-        """Convert the units and check the values."""
-        convert_units(self)
-        object.__setattr__(self, "lower", tuple(float(v) for v in self.lower))
-        object.__setattr__(self, "upper", tuple(float(v) for v in self.upper))
-        counts = tuple(int(n) for n in self.num_particles)
-        object.__setattr__(self, "num_particles", counts)
-        if len(self.lower) != 2 or len(self.upper) != 2 or len(counts) != 2:
-            raise ValueError("lower, upper and num_particles are (x, y) pairs")
-        if not all(u > lo for lo, u in zip(self.lower, self.upper, strict=True)):
-            raise ValueError("upper must exceed lower on both axes")
-        if min(counts) < 1:
-            raise ValueError("num_particles must be at least 1 on both axes")
-        if self.mass <= 0.0 or self.energy <= 0.0 or self.charge <= 0.0:
-            raise ValueError("mass, energy and charge must be positive")
-        if self.temperature < 0.0:
-            raise ValueError("temperature must not be negative")
-        if self.profile not in ("electrons", "uniform"):
-            raise ValueError(
-                f"profile must be 'electrons' or 'uniform', got {self.profile!r}"
-            )
-
-    def plasma_density(self, electron_temperature: float) -> float:
-        """The Tonks--Langmuir charge density ``J / (0.4871 c_s)`` [C/m^3]."""
-        m = self.mass * constants.atomic_mass
-        c_s = float(np.sqrt(self.charge * constants.e * electron_temperature / m))
-        return self.current_density / (TONKS_LANGMUIR_FLUX * c_s)
-
-
-#: A beam of the configuration.
-Beam = BeamSpecies | BeamSpecies3D | ParticleBeam | VolumeSource
 
 
 @dataclass(frozen=True)
@@ -608,34 +536,27 @@ class UniformField:
         return share
 
 
-def beam_from_value(value: Any) -> Beam:
+def beam_from_value(value: Any) -> BeamSpecies | BeamSpecies3D | ParticleBeam:
     """Return a beam from a dataclass or its mapping (its ``type`` tells which).
 
-    ``"line"`` (`BeamSpecies`, the default), ``"surface"`` (`BeamSpecies3D`),
-    ``"particles"`` (`ParticleBeam`) or ``"volume"`` (`VolumeSource`).
+    ``"line"`` (`BeamSpecies`, the default), ``"surface"`` (`BeamSpecies3D`) or
+    ``"particles"`` (`ParticleBeam`).
     """
-    if isinstance(value, (BeamSpecies, BeamSpecies3D, ParticleBeam, VolumeSource)):
+    if isinstance(value, (BeamSpecies, BeamSpecies3D, ParticleBeam)):
         return value
     params = dict(value)
     kind = params.pop("type", "line")
-    classes = {
-        "line": BeamSpecies,
-        "surface": BeamSpecies3D,
-        "particles": ParticleBeam,
-        "volume": VolumeSource,
-    }
+    classes = {"line": BeamSpecies, "surface": BeamSpecies3D, "particles": ParticleBeam}
     if kind not in classes:
         raise ValueError(f"beam type must be one of {sorted(classes)}, got {kind!r}")
     return classes[kind](**params)
 
 
-def beam_to_dict(beam: Beam) -> ConfigDict:
+def beam_to_dict(beam: BeamSpecies | BeamSpecies3D | ParticleBeam) -> ConfigDict:
     """Return the configuration-file form of a beam."""
     params = dataclass_to_dict(beam)
     if isinstance(beam, ParticleBeam):
         params["type"] = "particles"
-    elif isinstance(beam, VolumeSource):
-        params["type"] = "volume"
     elif isinstance(beam, BeamSpecies3D):
         params["type"] = "surface"
     else:
@@ -738,9 +659,8 @@ class BeamOpticsConfig:
     (Dirichlet or Neumann; in cylindrical geometry the ``y`` lower face is the axis);
     ``None`` is grounded faces.
 
-    ``beams`` are `BeamSpecies` (emitted from a line), `ParticleBeam`
-    (given trajectory by trajectory) or `VolumeSource` (ions born in the plasma, a
-    presheath; with an `ExtractionPlasma`). ``plasma`` adds the Boltzmann plasma species: electrons
+    ``beams`` are `BeamSpecies` (emitted from a line) or `ParticleBeam`
+    (given trajectory by trajectory). ``plasma`` adds the Boltzmann plasma species: electrons
     for positive-ion extraction (`ExtractionPlasma`), positive ions for negative-ion
     extraction (`NegativeExtractionPlasma`, the negative ions and electrons being
     beams), ``solenoids`` and ``axial_field`` an axisymmetric magnetic field expanded
@@ -786,8 +706,8 @@ class BeamOpticsConfig:
     boundaries), instead of leaving. ``mirror_faces`` (``"x_min"``, ``"y_max"`` and in
     planar geometry ``"y_min"``) makes faces of a 2D grid symmetry planes of the
     trajectories, which need a zero normal derivative there: one crossing such a face
-    comes back mirrored instead of ending (the middle of the plasma of a `VolumeSource`,
-    and halfway to the next aperture).
+    comes back mirrored instead of ending (e.g. ``"y_max"`` halfway to the next aperture
+    of a grid).
     ``self_magnetic_field`` adds the beam's own magnetic field, from its current by
     Ampère's law (`beamtracer.solver.self_field`; in 2D with the NumPy tracer).
     ``diagnostic_planes`` [m] record the trajectories crossing ``x = const``;
@@ -802,7 +722,9 @@ class BeamOpticsConfig:
     grid: GridParams = field(default_factory=GridParams)
     objects: dict[str, ObjectParams] = field(default_factory=dict)
     bcs_field: FieldBCs | None = None
-    beams: Sequence[Beam] = field(default_factory=list)
+    beams: Sequence[BeamSpecies | BeamSpecies3D | ParticleBeam] = field(
+        default_factory=list
+    )
     plasma: ExtractionPlasma | NegativeExtractionPlasma | None = None
     solenoids: list[Solenoid] = field(default_factory=list)
     axial_field: AxialField | None = None
@@ -849,11 +771,6 @@ class BeamOpticsConfig:
                 raise ValueError("a 3D grid takes BeamSpecies3D, not line beams")
             if isinstance(beam, BeamSpecies3D) and not three:
                 raise ValueError("BeamSpecies3D needs a 3D grid")
-            if isinstance(beam, VolumeSource):
-                if three:
-                    raise ValueError("a VolumeSource needs a 2D grid")
-                if not isinstance(self.plasma, ExtractionPlasma):
-                    raise ValueError("a VolumeSource needs an ExtractionPlasma")
         if not three:
             if any(len(box.lower) != 2 for box in self.refinement):
                 raise ValueError("a refined box of a 2D grid has (x, y) corners")

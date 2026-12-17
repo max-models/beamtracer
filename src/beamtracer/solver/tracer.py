@@ -521,8 +521,8 @@ class BeamTracer:
         ``mirror_faces`` (of ``"x_min"``, ``"y_min"`` in planar geometry, ``"y_max"``) are
         symmetry planes of the trajectories (the field must have a zero normal derivative
         there): one that ends a step beyond such a face comes back mirrored
-        (`mirror_back`, in the compiled tracer within its kernel) instead of ending (e.g. the ions of a `beamtracer.VolumeSource`
-        at the middle of the plasma and halfway to the next aperture).
+        (`mirror_back`, in the compiled tracer within its kernel) instead of ending (e.g.
+        halfway to the next aperture of a grid).
         """
         if not 0.0 < step_fraction <= 1.0:
             raise ValueError(f"step_fraction must be in (0, 1], got {step_fraction}")
