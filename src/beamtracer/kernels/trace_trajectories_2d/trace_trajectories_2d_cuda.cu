@@ -198,7 +198,8 @@ void trace_trajectories_2d(
     Array2D<double> charge,
     long long graded,
     Array1D<double> x_nodes,
-    double inv_c2
+    double inv_c2,
+    long long mirror
 ) {
     const long long m = blockDim.x * (long long)blockIdx.x + threadIdx.x;
     if (m >= active.shape[0]) return;
@@ -319,6 +320,40 @@ void trace_trajectories_2d(
         }
         x0 = y0; x1 = y1; x2 = y2;
         v0 = w0; v1 = w1; v2 = w2;
+        // across a symmetry plane (bits of mirror: 1 x lower, 2 y lower, 4 y upper or
+        // the radius): mirrored back; Boris then evaluates the field afresh
+        if (mirror != 0) {
+            const double xlow = graded != 0 ? x_nodes(0) : origin_x;
+            if ((mirror & 1) != 0 && x0 < xlow) {
+                x0 = 2.0 * xlow - x0;
+                v0 = -v0;
+                have = false;
+            }
+            if (cylindrical == 1) {
+                const double mr = hypot(x1, x2);
+                if ((mirror & 4) != 0 && mr > upper_y) {
+                    const double e1 = x1 / mr, e2 = x2 / mr;
+                    const double vr = v1 * e1 + v2 * e2;
+                    v1 -= 2.0 * vr * e1;
+                    v2 -= 2.0 * vr * e2;
+                    const double scale = (2.0 * upper_y - mr) / mr;
+                    x1 *= scale;
+                    x2 *= scale;
+                    have = false;
+                }
+            } else {
+                if ((mirror & 2) != 0 && cylindrical == 0 && x1 < origin_y) {
+                    x1 = 2.0 * origin_y - x1;
+                    v1 = -v1;
+                    have = false;
+                }
+                if ((mirror & 4) != 0 && x1 > upper_y) {
+                    x1 = 2.0 * upper_y - x1;
+                    v1 = -v1;
+                    have = false;
+                }
+            }
+        }
         const double px = x0;
         const double py = mesh_y(x1, x2, cylindrical, origin_y);
         if (slot >= 0) {

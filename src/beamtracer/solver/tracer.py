@@ -521,7 +521,7 @@ class BeamTracer:
         ``mirror_faces`` (of ``"x_min"``, ``"y_min"`` in planar geometry, ``"y_max"``) are
         symmetry planes of the trajectories (the field must have a zero normal derivative
         there): one that ends a step beyond such a face comes back mirrored
-        (`mirror_back`) instead of ending (e.g. the ions of a `beamtracer.VolumeSource`
+        (`mirror_back`, in the compiled tracer within its kernel) instead of ending (e.g. the ions of a `beamtracer.VolumeSource`
         at the middle of the plasma and halfway to the next aperture).
         """
         if not 0.0 < step_fraction <= 1.0:
@@ -1221,6 +1221,11 @@ class BeamTracer:
             end_velocity=end_velocity,
         )
 
+    def _mirror_bits(self) -> int:
+        """The mirror faces as the compiled tracer's bits: 1 x_min, 2 y_min, 4 y_max."""
+        bits = {"x_min": 1, "y_min": 2, "y_max": 4}
+        return sum(bits[face] for face in set(self.mirror_faces))
+
     def _inv_c2(self) -> float:
         """``1 / c^2`` of the compiled tracers with `relativistic`, else 0 (``gamma = 1``)."""
         return 1.0 / self.speed_of_light**2 if self.relativistic else 0.0
@@ -1442,34 +1447,19 @@ class BeamTracer:
                     self.step_fraction, self.max_steps,
                     cells, subcells, SUBCELLS, planes_dev, hits, counts,
                     path_slot, paths, path_count, threads, charge,
-                    int(mesh.graded), x_nodes, self._inv_c2(),
+                    int(mesh.graded), x_nodes, self._inv_c2(), self._mirror_bits(),
                 )  # fmt: skip
                 active_host = host(active)
                 stat = host(status)
                 paused = active_host[stat[active_host] == _PAUSED]
-                mirrored = np.zeros(0, dtype=active_host.dtype)
-                if self.mirror_faces:
-                    # across a symmetry plane: mirrored, and on
-                    ended = active_host[
-                        ((stat[active_host] == BACKWARD) | (stat[active_host] == WALL))
-                        & (host(steps)[active_host] < self.max_steps)
-                    ]
-                    if ended.size:
-                        xh, vh = host(x), host(v)
-                        xe, ve = xh[:, ended], vh[:, ended]
-                        back = mirror_back(mesh, self.mirror_faces, xe, ve)
-                        mirrored = ended[back]
-                        xh[:, ended], vh[:, ended] = xe, ve
-                        x, v = device(xh), device(vh)
-                        stat[mirrored] = _ALIVE
-                if not paused.size and not mirrored.size:
+                if not paused.size:
                     break
                 hit = mesh.inside_solid(*self._project(host(x[:, device(paused)])))
                 inside = hit >= 0
                 stat[paused[inside]] = ELECTRODE
                 el = host(electrode)
                 el[paused[inside]] = hit[inside]
-                active_host = np.sort(np.concatenate([paused[~inside], mirrored]))
+                active_host = paused[~inside]
                 stat[active_host] = _ALIVE
                 status, electrode = device(stat), device(el)
                 active = device(active_host)

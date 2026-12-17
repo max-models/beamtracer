@@ -172,9 +172,12 @@ def volume_births(
     else:
         total = beam.current_density * (y1 - y0)
     if potential is not None:
-        phi = RegularGridInterpolator(
-            (mesh.x, mesh.y), potential, bounds_error=False, fill_value=None
-        )(np.stack([px, py], axis=1))
+        # a box past the mesh takes the potential of its edge
+        points = np.stack(
+            [np.clip(px, mesh.x[0], mesh.x[-1]), np.clip(py, mesh.y[0], mesh.y[-1])],
+            axis=1,
+        )
+        phi = RegularGridInterpolator((mesh.x, mesh.y), potential)(points)
         exponent = (phi - plasma.plasma_potential) / plasma.electron_temperature
         weight = weight * np.exp(np.minimum(exponent, 50.0))
     keep = weight > 0.0
