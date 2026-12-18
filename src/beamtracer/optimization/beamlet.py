@@ -61,7 +61,7 @@ from typing import Any
 
 import numpy as np
 from methodcard import Rule, method
-from plasmacoll.units import convert_units, unit_field
+from plasma_params.units import convert_units, unit_field
 from scipy import constants
 
 from beamtracer.config import (

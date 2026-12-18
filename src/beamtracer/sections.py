@@ -4,7 +4,7 @@ They read and write the configuration-file forms of picnic's sections of the sam
 (``grid``, ``bcs_field``, ``objects``), so a picnic ``BeamOptics`` configuration file
 is a beamtracer one. Values are SI: lengths in m, potentials in V. Every one of them
 also takes an astropy Quantity (``2.5 * u.mm``) or a string astropy parses
-(``"2.5 mm"``, as in a configuration file), converted with `plasmacoll.units`.
+(``"2.5 mm"``, as in a configuration file), converted with `plasma_params.units`.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from typing import Any, Literal, TypeAlias
 
 import astropy.units as u
 import numpy as np
-from plasmacoll.units import (
+from plasma_params.units import (
     convert_units,
     to_unit,
     unit_field,

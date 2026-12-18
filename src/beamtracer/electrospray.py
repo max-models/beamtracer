@@ -18,7 +18,7 @@ from typing import Any
 import cunumpy as xp
 import numpy as np
 from methodcard import method
-from plasmacoll.units import convert_units, dataclass_to_dict, unit_field
+from plasma_params.units import convert_units, dataclass_to_dict, unit_field
 from scipy import constants
 
 from beamtracer.config import BeamOpticsConfig, ParticleBeam, RefinementParams

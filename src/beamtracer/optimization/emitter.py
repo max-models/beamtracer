@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from methodcard import method
-from plasmacoll.units import convert_units, unit_field
+from plasma_params.units import convert_units, unit_field
 
 from beamtracer.config import BeamOpticsConfig, FragmentationParams
 from beamtracer.model import BeamOptics

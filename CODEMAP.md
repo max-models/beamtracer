@@ -95,7 +95,7 @@ scripts/check_pypi_dependencies.py   CI check that main uses PyPI dependencies o
 ## How it fits together
 
 1. **Configuration.** `BeamOpticsConfig.__post_init__` (`config.py`) converts every unit
-   (`plasmacoll.units.convert_units`), reads the sections (`sections.py`) and checks that
+   (`plasma_params.units.convert_units`), reads the sections (`sections.py`) and checks that
    the beams, objects and settings fit the grid's dimension (`_check_dimension`).
 2. **Setup.** `BeamOptics.__init__` (`model.py`) turns the objects into `Electrode`s
    (`_electrode`, using `ObjectParams.build()` -> simgeometry), builds the face conditions

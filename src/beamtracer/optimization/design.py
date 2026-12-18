@@ -24,7 +24,7 @@ from typing import Any, TypeAlias
 
 import numpy as np
 from methodcard import method
-from plasmacoll.units import to_unit
+from plasma_params.units import to_unit
 
 #: Parameter values: ``{name: value}``, or a sequence or array in the design's order.
 Values: TypeAlias = Mapping[str, float] | Sequence[float] | np.ndarray

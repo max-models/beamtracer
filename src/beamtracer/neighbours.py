@@ -23,7 +23,7 @@ from dataclasses import dataclass
 import numpy as np
 import xarray as xr
 from methodcard import method
-from plasmacoll.units import to_unit
+from plasma_params.units import to_unit
 
 from beamtracer.beamline import ApertureGrid
 from beamtracer.config import BeamOpticsConfig

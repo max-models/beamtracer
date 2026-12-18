@@ -6,7 +6,7 @@ compensation and the charge changes; the grid, the walls and the electrodes are 
 masses in atomic mass units (u) and energies and temperatures in eV. Every physical
 setting also takes an astropy Quantity (``5 * u.keV``) or a string astropy parses
 (``"5 keV"``, as in a configuration file), converted to these units when the setting
-is made (`plasmacoll.units`); temperatures convert between K and eV.
+is made (`plasma_params.units`); temperatures convert between K and eV.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from typing import Any, ClassVar
 
 import numpy as np
 from methodcard import method
-from plasmacoll.units import (
+from plasma_params.units import (
     convert_units,
     dataclass_to_dict,
     to_unit,

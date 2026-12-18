@@ -39,7 +39,7 @@ through the beamline and into the dataset.
 The settings of the beamline (`gaussian_beam`, `beamlet_markers`, `ApertureGrid`,
 `Duct`, `FieldRegion`, `Calorimeter` and the positions of `box_field` and
 `profile_field`) are SI, masses in kg, and take astropy Quantities or strings
-astropy parses too (``"5 mm"``, ``2 * u.mrad``), converted with `plasmacoll.units`.
+astropy parses too (``"5 mm"``, ``2 * u.mrad``), converted with `plasma_params.units`.
 """
 
 from __future__ import annotations
@@ -54,7 +54,13 @@ import numpy as np
 import xarray as xr
 from methodcard import ConvergenceProblem, method
 from mpiparticles import boris_velocity
-from plasmacoll.units import convert_units, to_array, to_unit, unit_field, unit_metadata
+from plasma_params.units import (
+    convert_units,
+    to_array,
+    to_unit,
+    unit_field,
+    unit_metadata,
+)
 from scipy import constants
 from simgeometry.crossings import crossings
 from takeout import FieldMap, Placement, beam_markers, check_beam_markers

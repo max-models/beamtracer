@@ -57,8 +57,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 from methodcard import ConvergenceProblem, Rule, method
+from plasma_params.units import convert_units, to_unit, unit_metadata
 from plasmacoll import ChargeStateTransitions
-from plasmacoll.units import convert_units, to_unit, unit_metadata
 from scipy import constants
 
 __all__ = [
