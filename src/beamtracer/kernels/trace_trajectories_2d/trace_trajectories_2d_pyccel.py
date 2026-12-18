@@ -75,6 +75,7 @@ def trace_trajectories_2d(
     graded: int,
     x_nodes: "float[:]",
     inv_c2: float,
+    mirror: int,
 ) -> None:
     """Trace the ``active`` trajectories until they end, or reach a surface.
 
@@ -105,6 +106,12 @@ def trace_trajectories_2d(
     ``origin_x`` and ``upper_x``); a step takes the shorter of the patch's spacing and the
     local edge along ``x``. The trajectories, planes and paths stay in ``x``.
 
+    ``mirror`` makes faces symmetry planes of the trajectories, a sum of bits: 1 the
+    ``x`` lower face, 2 the ``y`` lower face (planar), 4 the ``y`` upper face (in
+    cylindrical geometry the radius). A step ending beyond such a face is mirrored back
+    (position and normal velocity, the radial ones about the axis) and the trajectory
+    goes on; Boris's next step evaluates the field afresh.
+
     ``inv_c2`` is ``1 / c^2`` for relativistic motion, 0 for classical: ``v`` holds the
     proper velocity ``u = gamma v`` (``v`` itself for 0, ``gamma = 1``), the kicks change it
     by ``q/m E dt``, the positions move with ``u / gamma`` and the plane crossings record the
@@ -126,7 +133,7 @@ def trace_trajectories_2d(
     capacity = hits.shape[2]
     path_capacity = paths.shape[1]
     # fmt: off
-    #$ omp parallel for schedule(static, 1) num_threads(num_threads) private(lx, lq, cg, pp, qq, pnx, pny, ofx, ofy, ofn, pox, poy, phh, hloc, rr, t, m, k, slot, nstage, have, ca0, ca1, ca2, x0, x1, x2, v0, v1, v2, qmk, ns, st, stage, q0, q1, q2, qy, r, cy, cz, sx, sy, s, w, u, i, j, low, high, ex, ey, g0, g1, g2, a0, a1, a2, kx0, kx1, kx2, sx0, sx1, sx2, sv0, sv1, sv2, speed, accel, gv, gw, gk, dt, d2, hdt, dt6, y0, y1, y2, w0, w1, w2, m0, m1, m2, deposit, p, xp, before, after, c, px, py, cell, si, sj, e)
+    #$ omp parallel for schedule(static, 1) num_threads(num_threads) private(xlow, mr, me1, me2, mvr, msc, lx, lq, cg, pp, qq, pnx, pny, ofx, ofy, ofn, pox, poy, phh, hloc, rr, t, m, k, slot, nstage, have, ca0, ca1, ca2, x0, x1, x2, v0, v1, v2, qmk, ns, st, stage, q0, q1, q2, qy, r, cy, cz, sx, sy, s, w, u, i, j, low, high, ex, ey, g0, g1, g2, a0, a1, a2, kx0, kx1, kx2, sx0, sx1, sx2, sv0, sv1, sv2, speed, accel, gv, gw, gk, dt, d2, hdt, dt6, y0, y1, y2, w0, w1, w2, m0, m1, m2, deposit, p, xp, before, after, c, px, py, cell, si, sj, e)
     # fmt: on
     for t in range(num_threads):
         m = t
@@ -446,6 +453,44 @@ def trace_trajectories_2d(
                 v0 = w0
                 v1 = w1
                 v2 = w2
+
+                # across a symmetry plane: mirrored back
+                if mirror != 0:
+                    xlow = origin_x
+                    if graded != 0:
+                        xlow = x_nodes[0]
+                    # the bits by arithmetic: Pyccel writes (mirror & 2) != 0 to C
+                    # without its parentheses, where != binds tighter than &
+                    if mirror % 2 == 1 and x0 < xlow:
+                        x0 = 2.0 * xlow - x0
+                        v0 = -v0
+                        have = 0
+                    if cylindrical == 1:
+                        if (mirror // 4) % 2 == 1:
+                            mr = hypot(x1, x2)
+                            if mr > upper_y:
+                                me1 = x1 / mr
+                                me2 = x2 / mr
+                                mvr = v1 * me1 + v2 * me2
+                                v1 = v1 - 2.0 * mvr * me1
+                                v2 = v2 - 2.0 * mvr * me2
+                                msc = (2.0 * upper_y - mr) / mr
+                                x1 = x1 * msc
+                                x2 = x2 * msc
+                                have = 0
+                    else:
+                        if (
+                            (mirror // 2) % 2 == 1
+                            and cylindrical == 0
+                            and x1 < origin_y
+                        ):
+                            x1 = 2.0 * origin_y - x1
+                            v1 = -v1
+                            have = 0
+                        if (mirror // 4) % 2 == 1 and x1 > upper_y:
+                            x1 = 2.0 * upper_y - x1
+                            v1 = -v1
+                            have = 0
 
                 # the end of the step: off the mesh or in an electrode
                 px = x0

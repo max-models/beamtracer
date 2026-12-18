@@ -5,6 +5,13 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `BeamOpticsConfig.mirror_faces`: faces of a 2D grid (`"x_min"`, `"y_max"` and in planar
+  geometry `"y_min"`) that mirror the trajectories back instead of ending them, such as the
+  plane halfway to the next aperture; reflected in the compiled tracer's kernels (Pyccel and
+  CUDA) and in the NumPy tracer (`beamtracer.solver.tracer.mirror_back`).
+
 ### Changed
 
 - The neutralizer model now comes from globalplasma (the `neutralizer` extra installs `globalplasma[cr]`) instead of carafe.

@@ -703,7 +703,11 @@ class BeamOpticsConfig:
     during the iteration, where the field changes fastest near the beam. ``symmetry_plane`` makes a planar grid half of a geometry mirrored at its
     ``y`` lower face, which needs a zero normal derivative there: a trajectory crossing
     it continues at negative ``y`` in the mirrored field (as IBSimu's mirrored
-    boundaries), instead of leaving.
+    boundaries), instead of leaving. ``mirror_faces`` (``"x_min"``, ``"y_max"`` and in
+    planar geometry ``"y_min"``) makes faces of a 2D grid symmetry planes of the
+    trajectories, which need a zero normal derivative there: one crossing such a face
+    comes back mirrored instead of ending (e.g. ``"y_max"`` halfway to the next aperture
+    of a grid).
     ``self_magnetic_field`` adds the beam's own magnetic field, from its current by
     Ampère's law (`beamtracer.solver.self_field`; in 2D with the NumPy tracer).
     ``diagnostic_planes`` [m] record the trajectories crossing ``x = const``;
@@ -748,6 +752,7 @@ class BeamOpticsConfig:
     adaptive_refinement: AdaptiveRefinementParams | None = None
     symmetry_plane: bool = False
     symmetry_planes: list[str] = field(default_factory=list)
+    mirror_faces: list[str] = field(default_factory=list)
     self_magnetic_field: bool = False
     diagnostic_planes: list[float] = unit_field("m", default_factory=list)
     save_trajectories: int = 0
@@ -776,6 +781,8 @@ class BeamOpticsConfig:
             if self.uniform_fields:
                 raise ValueError("uniform_fields needs a 3D grid")
             return
+        if self.mirror_faces:
+            raise ValueError("mirror_faces needs a 2D grid")
         unsupported = {
             "charge_changing": self.charge_changing,
             "fragmentation": self.fragmentation,

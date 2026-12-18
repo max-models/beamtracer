@@ -124,6 +124,14 @@ def _trajectories(beam: ParticleBeam, number: int) -> BeamParticles:
     )
 
 
+def _check_mirror(bc: Any, what: str) -> None:
+    """Raise unless the face condition ``bc`` is a zero normal derivative."""
+    samples = np.linspace(0.0, 1.0, 5)
+    derivative = bc.evaluate(x=samples, y=samples, z=0.0 * samples, t=0.0)
+    if bc.bc_type != "neumann" or np.any(np.asarray(derivative) != 0.0):
+        raise ValueError(f"{what} needs a zero normal derivative")
+
+
 @method(
     equations={
         "poisson": r"\nabla^2 \phi = -\frac{\rho_b + \rho_p}{\varepsilon_0}",
@@ -176,15 +184,10 @@ class BeamOptics:
             if bc.bc_type == "periodic":
                 raise ValueError("BeamOptics does not support periodic walls")
             if self.config.symmetry_plane and face == "y_min":
-                samples = np.linspace(0.0, 1.0, 5)
-                derivative = bc.evaluate(
-                    x=samples, y=0.0 * samples, z=0.0 * samples, t=0.0
-                )
-                if bc.bc_type != "neumann" or np.any(np.asarray(derivative) != 0.0):
-                    raise ValueError(
-                        "with symmetry_plane the y lower face needs a zero normal derivative"
-                    )
+                _check_mirror(bc, "with symmetry_plane the y lower face")
                 continue  # the symmetry plane: the mesh's default face
+            if face in self.config.mirror_faces:
+                _check_mirror(bc, f"the mirror face {face}")
 
             def value(x, y, bc=bc):
                 return np.asarray(bc.evaluate(x=x, y=y, z=0.0 * x, t=0.0), dtype=float)
@@ -488,6 +491,7 @@ class BeamOptics:
             ),
             fragmentation=fragmentation,
             device=config.tracer_device,
+            mirror_faces=config.mirror_faces,
         )
         self.tracer.stream = self.rank  # every rank its own analog charge changes
 

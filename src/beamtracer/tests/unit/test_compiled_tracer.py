@@ -256,6 +256,7 @@ def _kernel_case(
     refined: bool = False,
     graded: bool = False,
     relativistic: bool = False,
+    mirror: int = 0,
 ) -> list:
     """Random fields on the mesh (and, ``refined``, a box of half the spacing).
 
@@ -308,7 +309,7 @@ def _kernel_case(
         np.array([5e-3, 15e-3]), np.zeros((n, 2, 3, 8)), np.zeros((n, 2), dtype=np.int64),
         slot, np.zeros((slot.max() + 1, 30, 2)), np.zeros(slot.max() + 1, dtype=np.int64),
         2, np.zeros((2, node_offset)),
-        int(graded), x_nodes, INV_C2 if relativistic else 0.0,
+        int(graded), x_nodes, INV_C2 if relativistic else 0.0, mirror,
     ]  # fmt: skip
 
 
@@ -323,22 +324,25 @@ GRADED = (False, True)
 CHARGE = 31
 
 
+@pytest.mark.parametrize("mirror", [0, 7])
 @pytest.mark.parametrize("relativistic", [False, True])
 @pytest.mark.parametrize("graded", GRADED)
 @pytest.mark.parametrize("refined", [False, True])
 @pytest.mark.parametrize("integrator", [0, 1])
 @pytest.mark.parametrize("cylindrical", [0, 1, 2])
 def test_kernel_versions_agree(
-    cylindrical, integrator, refined, graded, relativistic
+    cylindrical, integrator, refined, graded, relativistic, mirror
 ) -> None:
-    args = _kernel_case(cylindrical, integrator, refined, graded, relativistic)
+    args = _kernel_case(cylindrical, integrator, refined, graded, relativistic, mirror)
     expected = _call(kernel.host_kernel.kernel.python, args)
     result = _call(kernel, args)
     assert set(np.unique(expected[6])) >= {-2, 0}  # stopped at surfaces and transmitted
     assert expected[29].max() > 30  # some paths outgrow their buffer
-    if cylindrical == 2:  # trajectories leaving a planar mesh at y_min go on here
+    if cylindrical == 2 and not mirror:  # leaving a planar mesh at y_min, go on here
         planar = _call(kernel.host_kernel.kernel.python, [*args[:17], 0, *args[18:]])
         assert (planar[6] == 2).sum() > (expected[6] == 2).sum()
+    if mirror:  # mirrored at x_min and the y faces: none ends backward or on the wall
+        assert not np.isin(expected[6], (1, 2)).any()
     for i in OUTPUTS:
         np.testing.assert_allclose(result[i], expected[i], rtol=1e-12, atol=1e-12)
     # summed over thread slabs whose split differs between versions: rounding only
@@ -348,15 +352,16 @@ def test_kernel_versions_agree(
 
 
 @pytest.mark.skipif(emulation_compiler() is None, reason="no C++ compiler")
+@pytest.mark.parametrize("mirror", [0, 7])
 @pytest.mark.parametrize("relativistic", [False, True])
 @pytest.mark.parametrize("graded", GRADED)
 @pytest.mark.parametrize("refined", [False, True])
 @pytest.mark.parametrize("integrator", [0, 1])
 @pytest.mark.parametrize("cylindrical", [0, 1, 2])
 def test_cuda_version_agrees(
-    cylindrical, integrator, refined, graded, relativistic
+    cylindrical, integrator, refined, graded, relativistic, mirror
 ) -> None:
-    args = _kernel_case(cylindrical, integrator, refined, graded, relativistic)
+    args = _kernel_case(cylindrical, integrator, refined, graded, relativistic, mirror)
     expected = _call(kernel.host_kernel.kernel.python, args)
     result = [a.copy() if isinstance(a, np.ndarray) else a for a in args]
     result[CHARGE] = np.zeros_like(result[CHARGE][:1])  # the GPU deposits into one slab
