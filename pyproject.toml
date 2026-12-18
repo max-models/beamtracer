@@ -22,7 +22,7 @@ classifiers = [
 # PyPI rejects direct references (name @ git+...), so only version ranges go here; the
 # max-models packages come from their devel branches through [tool.uv.sources]
 dependencies = [
-  # the units of the settings (plasmacoll.units) and of boundary expressions
+  # the units of the settings (plasma_params.units) and of boundary expressions
   "astropy",
   "cunumpy>=0.8.0",
   # MPI only under an MPI launcher; a serial stand-in for mpi4py otherwise
@@ -36,6 +36,8 @@ dependencies = [
   "numpy",
   # the field solve: NodalPoisson, the ecosystem's solver (shared with picnic)
   "patchwork-amr>=0.2.0",
+  # the units helpers (plasma_params.units)
+  "plasma-params",
   # the charge-state transitions of a fast beam (ChargeChanging)
   "plasmacoll>=0.6.0",
   "scipy",
@@ -141,6 +143,7 @@ mpifield = { git = "https://github.com/max-models/mpifield", branch = "devel" }
 mpiparticles = { git = "https://github.com/max-models/mpiparticles", branch = "devel" }
 opencr = { git = "https://github.com/max-models/opencr", branch = "devel" }
 patchwork-amr = { git = "https://github.com/max-models/patchwork", branch = "devel" }
+plasma-params = { git = "https://github.com/max-models/plasma-params", branch = "devel" }
 plasma-plots = { git = "https://github.com/max-models/plasma-plots", branch = "devel" }
 plasmacoll = { git = "https://github.com/max-models/plasmacoll", branch = "devel" }
 scope-profiler = { git = "https://github.com/max-models/scope-profiler", branch = "devel" }

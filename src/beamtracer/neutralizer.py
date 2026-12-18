@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from methodcard import method
-from plasmacoll.units import convert_units, to_unit, unit_field, unit_metadata
+from plasma_params.units import convert_units, to_unit, unit_field, unit_metadata
 from scipy import constants
 
 from beamtracer.config import (

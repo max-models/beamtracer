@@ -25,7 +25,7 @@ from typing import Any
 import numpy as np
 import xarray as xr
 from methodcard import method
-from plasmacoll.units import to_unit
+from plasma_params.units import to_unit
 
 from beamtracer.beamline import ApertureGrid, Markers
 from beamtracer.optimization.pool import default_context
