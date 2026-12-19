@@ -429,8 +429,8 @@ def run_beamtracer(
     import tempfile
     from pathlib import Path
 
+    from plasma_data import FieldMap
     from scipy.constants import atomic_mass, e
-    from takeout import FieldMap
 
     from beamtracer import (
         BeamOptics,

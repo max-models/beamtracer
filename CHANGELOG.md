@@ -14,14 +14,16 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The field maps and beam markers come from plasma-data (`plasma_data`, on PyPI), the renamed
+  takeout package.
 - The units helpers now come from the plasma-params package (`plasma_params.units`).
 - The neutralizer model now comes from globalplasma (the `neutralizer` extra installs `globalplasma[cr]`) instead of carafe.
-- `Markers.to_dataset` writes takeout's beam markers 2.0: the `mass` attribute is a list,
+- `Markers.to_dataset` writes plasma-data's beam markers 2.0: the `mass` attribute is a list,
   one mass per charge state.
-- The markers at the port follow takeout's beam-marker layout: `Markers.to_dataset(mass,
-  placement=None)` writes it with `takeout.beam_markers` (the weights in particles per
+- The markers at the port follow plasma-data's beam-marker layout: `Markers.to_dataset(mass,
+  placement=None)` writes it with `plasma_data.beam_markers` (the weights in particles per
   second, `Conventions`, the frame and the placement as attributes) and `Markers.from_dataset`
-  checks it on reading. `Markers.placed` takes a `takeout.Placement` (origin, direction, up
+  checks it on reading. `Markers.placed` takes a `plasma_data.Placement` (origin, direction, up
   and the point of the axis that goes to the origin) instead of `origin`, `direction`, `up`
   and `x`; picnic and freeofcharge use the same object.
 - `Markers` carry the index of their beamlet (`Markers.beamlet`, set by
