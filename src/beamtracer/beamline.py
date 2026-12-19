@@ -102,7 +102,7 @@ def _as_profile(density: Density) -> AxialProfile:
         "weight": r"w = \frac{P}{\tfrac12 m |\mathbf v|^2} \quad [\mathrm{s^{-1}}]",
         "rms_angle": r"\theta_{y,z} = \sqrt{\left\langle (s - \langle s \rangle)^2 \right\rangle_P}, \qquad s = \frac{v_y}{v_x}, \ \frac{v_z}{v_x}",
         "drift": r"\mathbf x \leftarrow \mathbf x + \mathbf v\, \frac{x_\mathrm{plane} - x}{v_x}",
-        "placed": r"\mathbf x' = R\, (\mathbf x - x_0 \hat{\mathbf x}) + \mathbf o, \qquad R = [\hat{\mathbf e}_x, \hat{\mathbf e}_z \times \hat{\mathbf e}_x, \hat{\mathbf e}_z] \quad \text{(`plasma_data.Placement`)}",
+        "placed": r"\mathbf x' = R\, (\mathbf x - x_0 \hat{\mathbf x}) + \mathbf o, \qquad R = [\hat{\mathbf e}_x, \hat{\mathbf e}_z \times \hat{\mathbf e}_x, \hat{\mathbf e}_z] \quad \text{(`plasma\_data.Placement`)}",
     },
     assumptions=(
         r"markers are streams of particles on straight lines (no field acts on them outside a `FieldRegion`); $\langle\cdot\rangle_P$ weighted by the power",
