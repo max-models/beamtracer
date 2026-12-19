@@ -33,7 +33,7 @@ def ibsimu_magnetic(nodes: tuple[int, int], h: float) -> Any:
 
 def beamtracer_fields(nodes: tuple[int, int], h: float) -> dict[str, Any]:
     """Return the same field as a beamtracer field map at the nodes (a netCDF file)."""
-    from takeout import FieldMap
+    from plasma_data import FieldMap
 
     from beamtracer import FieldMapParams
 

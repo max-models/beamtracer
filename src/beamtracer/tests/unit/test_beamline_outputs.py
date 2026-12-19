@@ -2,10 +2,10 @@
 
 import numpy as np
 import pytest
+from plasma_data import FormatError, Placement, validate_beam_markers
 from plasmacoll import ChargeStateTransitions
 from scipy import constants
 from simgeometry import Cuboid, SlantedTube
-from takeout import FormatError, Placement, validate_beam_markers
 
 from beamtracer.beamline import (
     ApertureGrid,
