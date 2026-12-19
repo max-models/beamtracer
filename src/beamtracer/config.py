@@ -18,6 +18,7 @@ from typing import Any, ClassVar
 
 import numpy as np
 from methodcard import method
+from plasma_data.field_map import OUTSIDE, FieldMap
 from plasma_params.units import (
     convert_units,
     dataclass_to_dict,
@@ -26,7 +27,6 @@ from plasma_params.units import (
     unit_metadata,
     with_unit,
 )
-from takeout.field_map import OUTSIDE, FieldMap
 
 from beamtracer.sections import (
     OBJECT_TYPES_3D,
@@ -385,7 +385,7 @@ class AxialField:
 
 @dataclass(frozen=True)
 class FieldMapParams:
-    """An imposed E and/or B from a field map file (`takeout.field_map`).
+    """An imposed E and/or B from a field map file (`plasma_data.field_map`).
 
     ``file`` is a netCDF field map in the shared layout (as picnic writes them), its
     ``frame`` that of the grid (``"cartesian"`` planar, ``"cylindrical"`` for

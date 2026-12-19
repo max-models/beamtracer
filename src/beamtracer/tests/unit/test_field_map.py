@@ -1,11 +1,11 @@
-"""Imposed fields from takeout field maps: in traces, in BeamOptics and its config."""
+"""Imposed fields from plasma-data field maps: in traces, in BeamOptics and its config."""
 
 from __future__ import annotations
 
 import numpy as np
 import pytest
+from plasma_data import FieldMap
 from scipy import constants
-from takeout import FieldMap
 
 from beamtracer import (
     BeamOptics,

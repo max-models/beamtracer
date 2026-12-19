@@ -29,9 +29,9 @@ divergence from such maps the way the experiments do, to set against the markers
 own `Markers.rms_angle`.
 
 `beamline_summary` adds up where the power went, and
-`Markers.to_dataset` hands the neutrals at the port on in takeout's beam-marker
-layout (`takeout.beam_markers`), placed in the tokamak's frame with a
-`takeout.Placement`. The same placement samples the tokamak's field along the
+`Markers.to_dataset` hands the neutrals at the port on in plasma-data's beam-marker
+layout (`plasma_data.beam_markers`), placed in the tokamak's frame with a
+`plasma_data.Placement`. The same placement samples the tokamak's field along the
 beamline (`Placement.field_in_beamline`), as a field map for a `FieldRegion`. Every
 marker keeps the index of its beamlet (`Markers.beamlet`, set by `ApertureGrid`)
 through the beamline and into the dataset.
@@ -54,6 +54,7 @@ import numpy as np
 import xarray as xr
 from methodcard import ConvergenceProblem, method
 from mpiparticles import boris_velocity
+from plasma_data import FieldMap, Placement, beam_markers, check_beam_markers
 from plasma_params.units import (
     convert_units,
     to_array,
@@ -63,7 +64,6 @@ from plasma_params.units import (
 )
 from scipy import constants
 from simgeometry.crossings import crossings
-from takeout import FieldMap, Placement, beam_markers, check_beam_markers
 
 from beamtracer.solver.charge_changing import AxialProfile, Density
 from beamtracer.solver.tracer import PlaneHits
@@ -102,7 +102,7 @@ def _as_profile(density: Density) -> AxialProfile:
         "weight": r"w = \frac{P}{\tfrac12 m |\mathbf v|^2} \quad [\mathrm{s^{-1}}]",
         "rms_angle": r"\theta_{y,z} = \sqrt{\left\langle (s - \langle s \rangle)^2 \right\rangle_P}, \qquad s = \frac{v_y}{v_x}, \ \frac{v_z}{v_x}",
         "drift": r"\mathbf x \leftarrow \mathbf x + \mathbf v\, \frac{x_\mathrm{plane} - x}{v_x}",
-        "placed": r"\mathbf x' = R\, (\mathbf x - x_0 \hat{\mathbf x}) + \mathbf o, \qquad R = [\hat{\mathbf e}_x, \hat{\mathbf e}_z \times \hat{\mathbf e}_x, \hat{\mathbf e}_z] \quad \text{(`takeout.Placement`)}",
+        "placed": r"\mathbf x' = R\, (\mathbf x - x_0 \hat{\mathbf x}) + \mathbf o, \qquad R = [\hat{\mathbf e}_x, \hat{\mathbf e}_z \times \hat{\mathbf e}_x, \hat{\mathbf e}_z] \quad \text{(`plasma_data.Placement`)}",
     },
     assumptions=(
         r"markers are streams of particles on straight lines (no field acts on them outside a `FieldRegion`); $\langle\cdot\rangle_P$ weighted by the power",
@@ -239,7 +239,7 @@ class Markers:
         """The markers in another frame, e.g. the tokamak's.
 
         The beamline frame has ``x`` along the beam and ``z`` up; ``placement``
-        (`takeout.Placement`) takes its point ``(axis_point, 0, 0)`` to the
+        (`plasma_data.Placement`) takes its point ``(axis_point, 0, 0)`` to the
         ``origin``, its ``x`` axis to the ``direction`` and its ``z`` axis to the
         part of ``up`` normal to the direction (``y`` completes the right-handed
         frame).
@@ -254,7 +254,7 @@ class Markers:
         )
 
     def to_dataset(self, mass: float, placement: Placement | None = None) -> xr.Dataset:
-        """The markers in takeout's beam-marker layout (`takeout.beam_markers`).
+        """The markers in plasma-data's beam-marker layout (`plasma_data.beam_markers`).
 
         ``mass`` (kg) is that of the beam particles; ``weight`` is the particles
         per second, the power over the kinetic energy, and the dataset carries the
@@ -278,7 +278,7 @@ class Markers:
 
     @classmethod
     def from_dataset(cls, dataset: xr.Dataset) -> Markers:
-        """The markers of a dataset in takeout's beam-marker layout, in its frame."""
+        """The markers of a dataset in plasma-data's beam-marker layout, in its frame."""
         check_beam_markers(dataset)
         states = tuple(str(s) for s in dataset.attrs["states"])
         index = {s: k for k, s in enumerate(states)}
@@ -1046,7 +1046,7 @@ class FieldRegion:
         exit: The plane ``x = exit`` (m) where the region ends.
         mass: The mass of the beam particles (kg).
         electric: ``E(points)``, ``(3, N)`` in V/m at ``(3, N)`` points, or a
-            `takeout.FieldMap` with ``e_field_*``; none if absent.
+            `plasma_data.FieldMap` with ``e_field_*``; none if absent.
         magnetic: ``B(points)`` in T, the same way (a map with ``b_field_*``);
             `box_field` and `profile_field` make simple ones.
         charges: The charge of each state, in e.

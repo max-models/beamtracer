@@ -4,7 +4,7 @@
 solve, trajectory tracing and space-charge deposition) in planar or cylindrical
 geometry, from the plasma it is extracted from through electrodes and solenoids;
 `BeamOpticsConfig` describes the run; imposed E and B fields come from the
-shared netCDF field maps of takeout (`takeout.FieldMap`, `FieldMapParams`). `beamtracer.neutralizer` couples the
+shared netCDF field maps of plasma-data (`plasma_data.FieldMap`, `FieldMapParams`). `beamtracer.neutralizer` couples the
 traced beam to the plasma of a neutralizer, and `beamtracer.solver` holds the
 numerics.
 """

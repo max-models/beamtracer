@@ -6,7 +6,7 @@ and field maps, and charge changes of a fast beam in a gas or plasma. It works o
 `(x, y)` or cylindrical `(x, r)` grids, and on 3D `(x, y, z)` grids with fewer features.
 It builds on patchwork (the field solve), cunumpy (the kernels), mpiparticles (the Boris
 step), mpifield (`Field` outputs), maybempi, plasmacoll (cross sections, decays, units),
-simgeometry (electrode shapes), takeout (field maps), methodcard and scope-profiler. fluidplasma
+simgeometry (electrode shapes), plasma-data (field maps), methodcard and scope-profiler. fluidplasma
 is optional, for `beamtracer.neutralizer`. picnic uses beamtracer through its `beamtracer`
 extra, in tests and examples that compare its PIC results with `BeamOptics`.
 
@@ -100,7 +100,7 @@ scripts/check_pypi_dependencies.py   CI check that main uses PyPI dependencies o
 2. **Setup.** `BeamOptics.__init__` (`model.py`) turns the objects into `Electrode`s
    (`_electrode`, using `ObjectParams.build()` -> simgeometry), builds the face conditions
    (`_faces`), the `IonOpticsMesh` (or `IonOpticsMesh3D`), the solenoid/axial B
-   (`_magnetic_field`), the field map (`_field_map`, `takeout.FieldMap`), and the
+   (`_magnetic_field`), the field map (`_field_map`, `plasma_data.FieldMap`), and the
    `BeamTracer` (or `BeamTracer3D`) with the charge changes (`ChargeChangingParams.build`)
    and the fragmentation (`FragmentationParams.build`). Product species of fragmentation and
    emitted species are added after the configured beams.
