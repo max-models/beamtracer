@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 import numpy as np
+import plasma_data
 import pytest
 from scipy import constants
 
@@ -318,3 +319,49 @@ def test_the_plasma_ions_neutralise_the_negative_ions_and_electrons() -> None:
         np.pi * 0.9e-3**2 * 50.0, rel=1e-3
     )
     assert model.potential.max() == pytest.approx(2000.0)
+
+
+def test_the_solved_fields_follow_plasma_data(tmp_path) -> None:
+    model = BeamOptics(_diode(current_density=1.0, iterations=1)).run()
+    data = model.dataset()
+    assert plasma_data.validate(data) == []
+    assert model.keys() == ("charge_density", "potential")
+    assert data.attrs["frame"] == "cartesian"
+    assert data.attrs["Conventions"] == plasma_data.FORMAT
+    assert data.potential.dims == ("x", "y") and "t" not in data.dims
+    assert data.charge_density.attrs["units"] == "C/m^3"
+    assert float(model.evaluate("potential", x=5e-3, y=2e-3)) == pytest.approx(
+        model.potential[20, 8], rel=1e-6
+    )
+    with pytest.raises(ValueError, match="steady"):
+        model.evaluate("potential", t=-1)
+    with pytest.raises(KeyError, match="no product"):
+        model.evaluate("nothing")
+    path = model.to_netcdf(tmp_path / "run.nc")
+    back = plasma_data.read(path)
+    assert plasma_data.validate(back) == []
+    assert float(back.potential.sel(x=5e-3, y=2e-3)) == pytest.approx(
+        model.potential[20, 8]
+    )
+
+
+def test_a_cylindrical_dataset_uses_y_for_the_radius() -> None:
+    config = _diode(
+        current_density=1.0,
+        num_gridpoints=(11, 6),
+        iterations=1,
+    ).replace(
+        grid=GridParams(
+            ndim=2,
+            num_gridpoints=(11, 6),
+            lower_bound=(0.0, 0.0),
+            upper_bound=(10e-3, 5e-3),
+            coordinates="cylindrical",
+        )
+    )
+    model = BeamOptics(config).run()
+    data = model.dataset()
+    assert plasma_data.validate(data) == []
+    assert data.attrs["frame"] == "cylindrical"
+    assert data.potential.dims == ("x", "y") and "r" not in data.coords
+    assert data.y.attrs["long_name"] == "$r$"

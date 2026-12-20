@@ -15,6 +15,7 @@ Run it with `BeamOptics.run`::
 from __future__ import annotations
 
 import dataclasses
+import json
 import pickle
 from collections.abc import Callable
 from pathlib import Path
@@ -26,7 +27,7 @@ import scope_profiler as sp
 from maybempi import MPI
 from methodcard import method
 from mpifield import Field
-from plasma_data import FieldMap
+from plasma_data import FieldMap, RunOutput, provenance
 from scipy import constants
 
 from beamtracer._profiling import PROFILE_TAGS
@@ -156,14 +157,16 @@ def _check_mirror(bc: Any, what: str) -> None:
         "beamtracer.solver.diagnostics.plane_moments",
     ),
 )
-class BeamOptics:
+class BeamOptics(RunOutput):
     """Steady ion beams in planar or cylindrical geometry.
 
     Extraction of positive or negative ions from a plasma, transport through electrodes
     and solenoids.
 
     `run` is the self-consistent beam solve. With MPI the trajectories are shared
-    between the ranks, and every rank solves the field.
+    between the ranks, and every rank solves the field. The solved fields are also a
+    steady run output in plasma-data's format (`keys`, `evaluate`, `dataset`,
+    `to_netcdf`).
     """
 
     name = "BeamOptics"
@@ -431,6 +434,7 @@ class BeamOptics:
         self._state: VlasovState | None = None
         self._is_finished = False
         self._fields: dict[tuple[str, bool], Field] = {}
+        self._provenance: dict[str, str] | None = None
         if grid.ndim == 3:
             self.mesh: IonOpticsMesh | IonOpticsMesh3D = IonOpticsMesh3D(
                 shape=grid.num_gridpoints,
@@ -943,33 +947,56 @@ class BeamOptics:
             axis=axis,
         )
 
-    def dataset(self) -> Any:
-        """Return the potential and the charge density as an `xarray.Dataset` on the nodes.
+    def keys(self) -> tuple[str, ...]:
+        """Return the names of the solved fields, sorted.
 
-        Coordinates ``x``, ``y`` (``r`` in cylindrical geometry) and, in 3D, ``z`` [m];
-        the variables carry ``units`` and a ``long_name`` for the plots.
+        The products of the steady run: ``charge_density`` and ``potential``.
+        """
+        return ("charge_density", "potential")
+
+    def _read(self, name: str) -> Any:
+        """Return one solved field as an `xarray.DataArray` on the nodes.
+
+        Coordinates ``x``, ``y`` (the radius in cylindrical geometry) and, in 3D,
+        ``z`` [m]; the variables carry ``units`` and a ``long_name`` for the plots.
         """
         import xarray as xr
 
         mesh = self.mesh
         if isinstance(mesh, IonOpticsMesh3D):
             axes = {"x": mesh.x, "y": mesh.y, "z": mesh.z}
+            labels = {"x": "x", "y": "y", "z": "z"}
         else:
-            axes = {"x": mesh.x, "r" if mesh.cylindrical else "y": mesh.y}
-        dims = tuple(axes)
-        coords = {
-            name: (name, values, {"units": "m", "long_name": f"${name}$"})
-            for name, values in axes.items()
-        }
-        data = {
-            "potential": (dims, self.potential, {"units": "V", "long_name": r"$\phi$"}),
+            axes = {"x": mesh.x, "y": mesh.y}
+            labels = {"x": "x", "y": "r" if mesh.cylindrical else "y"}
+        fields = {
+            "potential": (
+                self.potential,
+                {"units": "V", "long_name": r"$\phi$"},
+            ),
             "charge_density": (
-                dims,
                 self.state.charge_density,
                 {"units": "C/m^3", "long_name": r"$\rho_b$"},
             ),
         }
-        return xr.Dataset(data, coords=coords)
+        if name not in fields:
+            raise KeyError(f"no product {name!r}; available: {list(self.keys())}")
+        data, attrs = fields[name]
+        dims = tuple(axes)
+        coords = {
+            dim: (dim, values, {"units": "m", "long_name": f"${labels[dim]}$"})
+            for dim, values in axes.items()
+        }
+        return xr.DataArray(data, dims=dims, coords=coords, name=name, attrs=attrs)
+
+    @property
+    def attrs(self) -> dict[str, Any]:
+        """Return the shared output format's attributes: frame and provenance."""
+        if self._provenance is None:
+            parameters = json.dumps(self.config.to_dict(), indent=2)
+            self._provenance = provenance("beamtracer", parameters=parameters)
+        frame = "cylindrical" if self.mesh.cylindrical else "cartesian"
+        return {"frame": frame, **self._provenance}
 
     def write_files(self, path: Path) -> None:
         """Write the fields, the trajectories and the plane crossings as a pickle."""

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+import plasma_data
 import pytest
 
 from beamtracer import (
@@ -95,6 +96,10 @@ def test_an_extruded_planar_model_runs_as_in_2d() -> None:
     deep_potential = deep.potential
     assert deep_potential.shape == (41, 17, 5)
     assert np.max(np.abs(deep_potential[:, :, 2] - flat_potential)) < 5e-3 * 3000.0
+    data = deep.dataset()
+    assert plasma_data.validate(data) == []
+    assert data.potential.dims == ("x", "y", "z")
+    assert data.attrs["frame"] == "cartesian"
 
 
 def _quadrupole(quarter: bool) -> BeamOpticsConfig:

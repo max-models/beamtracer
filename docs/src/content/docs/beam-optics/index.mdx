@@ -341,6 +341,16 @@ charge is that of the particles' charge.
 - No convergence safeguards: an unconverged Vlasov iteration or Newton solve returns its last
   iterate, flagged but without a warning.
 
+## Output
+
+The solved fields are a `plasma_data.RunOutput`: `model.dataset()` returns the potential (V)
+and the beam's charge density (C/m^3) on the nodes in plasma-data's shared output format, a
+steady dataset with no `t`, dims `(x, y)` (in cylindrical geometry `y` is the radius, with
+`frame="cylindrical"`) or `(x, y, z)` in 3D, and the frame and provenance attributes.
+`model.evaluate("potential", x=..., y=...)` interpolates at a point,
+`model.to_netcdf(path)` writes a checked netCDF file, and `plasma_data.validate(model.dataset())`
+is empty.
+
 ## Verification
 
 Besides the checks of the method cards (six closed forms against SymPy rules, seven

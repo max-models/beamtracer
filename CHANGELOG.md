@@ -14,6 +14,11 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `BeamOptics` is a `plasma_data.RunOutput`: `keys`, `_read`, `evaluate`, `scalars`,
+  `dataset` and `to_netcdf` read and write the solved potential and charge density in
+  plasma-data's output format (`max-models-output-1.0`), with the frame and provenance
+  attributes; the cylindrical dataset's radial dim is `y` (like other codes', with
+  `frame="cylindrical"`) instead of `r`.
 - The field maps and beam markers come from plasma-data (`plasma_data`, on PyPI), the renamed
   takeout package.
 - The units helpers now come from the plasma-params package (`plasma_params.units`).
