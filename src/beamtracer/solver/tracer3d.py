@@ -349,12 +349,23 @@ class BeamTracer3D:
         return meshes, flat, patch_int, patch_real
 
     def _finalize(self, charge: np.ndarray) -> np.ndarray:
-        """Divide the node charges by the node volumes: ``h^3``, halved on bounded faces."""
+        """Divide the node charges by the node volumes: ``h^3``, halved on bounded faces.
+
+        On a periodic axis the array's last node repeats the first: its deposited
+        charge is added into the first node, which is then copied to the last, so the
+        returned density is periodic and the unique nodes carry the whole charge.
+        """
         density = charge / self.mesh.h**3
         for axis in range(3):
-            if self.mesh.periodic[axis]:
-                continue
             index: list[Any] = [slice(None)] * 3
+            if self.mesh.periodic[axis]:
+                first: list[Any] = [slice(None)] * 3
+                last: list[Any] = [slice(None)] * 3
+                first[axis] = 0
+                last[axis] = -1
+                density[tuple(first)] = density[tuple(first)] + density[tuple(last)]
+                density[tuple(last)] = density[tuple(first)]
+                continue
             for end in (0, -1):
                 index[axis] = end
                 density[tuple(index)] *= 2.0

@@ -202,3 +202,9 @@ def test_an_in_memory_field_map_traces_like_its_file(tmp_path) -> None:
         _planar(field_map).to_dict()
     with pytest.raises(ValueError, match="not both"):
         FieldMapParams(field_map=field_map, file=str(path))
+    # the requested outside policy is applied to an in-memory map too
+    parameters = FieldMapParams(field_map=field_map, outside="error")
+    assert parameters.read().outside == "error"
+    with pytest.raises(ValueError, match="outside the field map"):
+        parameters.read().evaluate((np.array([[2.0]]), np.array([[0.0]])), "magnetic")
+    assert FieldMapParams(field_map=field_map).read().outside == field_map.outside

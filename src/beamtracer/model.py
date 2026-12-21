@@ -448,6 +448,8 @@ class BeamOptics(RunOutput):
         self._fields: dict[tuple[str, bool], Field] = {}
         self._provenance: dict[str, str] | None = None
         if grid.ndim == 3:
+            bcs = config.bcs_field
+            assert bcs is not None
             self.mesh: IonOpticsMesh | IonOpticsMesh3D = IonOpticsMesh3D(
                 shape=grid.num_gridpoints,
                 origin=grid.lower_bound,
@@ -459,8 +461,8 @@ class BeamOptics(RunOutput):
                 symmetry_planes=tuple(config.symmetry_planes),
                 periodic=(
                     False,
-                    config.bcs_field.get_bc("y", "min").bc_type == "periodic",
-                    config.bcs_field.get_bc("z", "min").bc_type == "periodic",
+                    bcs.get_bc("y", "min").bc_type == "periodic",
+                    bcs.get_bc("z", "min").bc_type == "periodic",
                 ),
             )
             self.axial_magnetic_field = self._magnetic_field()

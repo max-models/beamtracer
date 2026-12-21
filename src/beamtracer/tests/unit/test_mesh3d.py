@@ -44,7 +44,9 @@ def test_the_mesh_classifies_nodes_and_brackets_the_surface() -> None:
     xs, ys, zs = x[i, j, k], y[i, j, k], z[i, j, k]
     exact = (xs - np.sqrt(INNER**2 - ys**2 - zs**2)) / mesh.h
     assert i.size > 0
-    np.testing.assert_allclose(mesh.distance[0, i, j, k], exact, atol=1.0 / 255 + 1e-9)
+    np.testing.assert_allclose(
+        mesh.distance[0, i, j, k], exact, atol=1.0 / 65535 + 1e-9
+    )
 
 
 def test_the_mesh_checks_its_settings() -> None:

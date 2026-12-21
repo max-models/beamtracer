@@ -111,11 +111,23 @@ class StaggeredElectricField3D:
     def __call__(
         self, x: np.ndarray, y: np.ndarray, z: np.ndarray
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Return ``(E_x, E_y, E_z)`` [V/m] at the points ``(x, y, z)``."""
+        """Return ``(E_x, E_y, E_z)`` [V/m] at the points ``(x, y, z)``.
+
+        A coordinate beyond a periodic axis is wrapped into its period.
+        """
         mesh = self.mesh
-        s = (np.asarray(x, dtype=float) - mesh.origin[0]) / mesh.h
-        t = (np.asarray(y, dtype=float) - mesh.origin[1]) / mesh.h
-        u = (np.asarray(z, dtype=float) - mesh.origin[2]) / mesh.h
+        x = np.asarray(x, dtype=float)
+        y = np.asarray(y, dtype=float)
+        z = np.asarray(z, dtype=float)
+        if mesh.periodic[1]:
+            period = mesh.upper[1] - mesh.origin[1]
+            y = mesh.origin[1] + np.mod(y - mesh.origin[1], period)
+        if mesh.periodic[2]:
+            period = mesh.upper[2] - mesh.origin[2]
+            z = mesh.origin[2] + np.mod(z - mesh.origin[2], period)
+        s = (x - mesh.origin[0]) / mesh.h
+        t = (y - mesh.origin[1]) / mesh.h
+        u = (z - mesh.origin[2]) / mesh.h
         return (
             _trilinear(self.fx, s + 0.5, t, u),
             _trilinear(self.fy, s, t + 0.5, u),

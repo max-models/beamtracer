@@ -324,7 +324,7 @@ class _Field:
             embedded=bodies,
             backend=_patchwork_backend(backend),
             metric="cylindrical" if cylindrical else "cartesian",
-            min_fraction=1.0 / 255.0,
+            min_fraction=1.0e-3,
         )
         #: The patches and the composite nodes.
         self.layout = layout_of(mesh, patches, self.solver.nodes)
@@ -478,7 +478,7 @@ class _Field3D:
             faces=faces,
             embedded=bodies,
             backend=_patchwork_backend(backend),
-            min_fraction=1.0 / 255.0,
+            min_fraction=1.0e-3,
         )
         nodes = self.solver.nodes
         #: The patches and the composite nodes.
@@ -846,10 +846,7 @@ class IonOpticsPoisson:
         if rho is None:
             source = np.zeros(solver.nodes.num_nodes)
         elif on_mesh:
-            if isinstance(layout, Layout3D):
-                source = layout.from_base(rho, sum_periodic=True) / epsilon_0
-            else:
-                source = layout.from_base(rho) / epsilon_0
+            source = layout.from_base(rho) / epsilon_0
         else:
             source = np.asarray(rho, dtype=float) / epsilon_0
         if rho is None and not layout.refined:

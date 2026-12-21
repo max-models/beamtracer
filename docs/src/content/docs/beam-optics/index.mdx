@@ -27,7 +27,7 @@ the tests (under "Equations" in the sidebar):
 
 1. **[Mesh](/beamtracer/numerics/solver-mesh/).** Nodes of spacing $h$ (uniform, graded along
    the beam, or with refined boxes); the electrodes are simgeometry shapes, and the distance
-   from a node to an electrode surface is bracketed in 255ths of a cell.
+   from a node to an electrode surface is bracketed in 65535ths of a cell (at least `1e-3` of a cell).
 2. **[Poisson's equation](/beamtracer/numerics/solver-poisson/)** with the Boltzmann plasma
    species, by finite differences (Shortley-Weller next to the electrodes, the axis by
    L'Hôpital) and Newton's method, second order in $h$.

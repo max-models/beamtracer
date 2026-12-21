@@ -397,7 +397,7 @@ class FieldMapParams:
     """
 
     file: str | None = None
-    outside: str = "clip"
+    outside: str | None = None
     field_map: FieldMap | None = None
 
     def __post_init__(self) -> None:
@@ -410,15 +410,29 @@ class FieldMapParams:
             raise TypeError(
                 f"field_map must be a plasma_data.FieldMap, got {type(self.field_map).__name__}"
             )
-        if self.outside not in OUTSIDE:
-            raise ValueError(f"outside must be one of {OUTSIDE}, got {self.outside!r}")
+        outside = (
+            self.outside
+            if self.outside is not None
+            else ("clip" if self.field_map is None else self.field_map.outside)
+        )
+        if outside not in OUTSIDE:
+            raise ValueError(f"outside must be one of {OUTSIDE}, got {outside!r}")
+        object.__setattr__(self, "outside", outside)
 
     def read(self) -> FieldMap:
-        """Return the map, reading the file or the in-memory map."""
+        """Return the map, reading the file or the in-memory map with `outside`."""
+        outside = self.outside
+        assert outside is not None
         if self.field_map is not None:
-            return self.field_map
+            if self.field_map.outside == outside:
+                return self.field_map
+            return FieldMap(
+                self.field_map.dataset,
+                path=self.field_map.path,
+                outside=outside,
+            )
         assert self.file is not None
-        return FieldMap.read(self.file, outside=self.outside)
+        return FieldMap.read(self.file, outside=outside)
 
     def to_dict(self) -> ConfigDict:
         """Return the configuration-file form (only for a map read from a file)."""
@@ -796,15 +810,19 @@ class BeamOpticsConfig:
     def _check_dimension(self) -> None:
         """Check that the beams, objects and settings fit the grid's dimension."""
         three = self.grid.ndim == 3
-        periodic = self.bcs_field.periodic_axes if self.bcs_field is not None else ()
+        periodic: tuple[bool, ...] = (
+            self.bcs_field.periodic_axes
+            if self.bcs_field is not None
+            else (False,) * self.grid.ndim
+        )
         if any(periodic):
             if not three:
                 raise ValueError("periodic walls need a 3D grid")
             if periodic[0]:
                 raise ValueError("the x axis of BeamOptics cannot be periodic")
-            if len(periodic) > 1 and periodic[1] and "y_min" in self.symmetry_planes:
+            if periodic[1] and "y_min" in self.symmetry_planes:
                 raise ValueError("the symmetry plane y_min cannot be periodic")
-            if len(periodic) > 2 and periodic[2] and "z_min" in self.symmetry_planes:
+            if periodic[2] and "z_min" in self.symmetry_planes:
                 raise ValueError("the symmetry plane z_min cannot be periodic")
             if self.refinement or self.adaptive_refinement is not None:
                 raise ValueError("periodic walls do not support refined boxes yet")

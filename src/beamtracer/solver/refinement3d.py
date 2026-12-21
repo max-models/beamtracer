@@ -145,14 +145,11 @@ class Layout3D:
         assert index is not None
         return np.asarray(values)[index]
 
-    def from_base(
-        self, values: np.ndarray, *, sum_periodic: bool = False
-    ) -> np.ndarray:
+    def from_base(self, values: np.ndarray) -> np.ndarray:
         """Composite values of an ``(nx, ny, nz)`` array, without refinement only.
 
         A periodic axis repeats its first node at the end of the array; the two copies
-        are the same composite node. ``sum_periodic`` adds the copies (a charge density
-        deposited at both) instead of copying one over the other (a potential).
+        are the same composite node and carry the same value.
         """
         if self.refined:
             raise ValueError("with refinement give values on the composite nodes")
@@ -160,10 +157,7 @@ class Layout3D:
         assert index is not None
         values = np.asarray(values, dtype=float)
         out = np.zeros(self.size)
-        if sum_periodic and any(self.patches[0].mesh.periodic):
-            np.add.at(out, index.ravel(), values.ravel())
-        else:
-            out[index.ravel()] = values.ravel()
+        out[index.ravel()] = values.ravel()
         return out
 
     def deposit_total(self, charges: Sequence[np.ndarray]) -> np.ndarray:

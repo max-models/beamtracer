@@ -62,7 +62,7 @@ def test_surface_distances_are_fractions_of_their_edge() -> None:
     nodes = np.array([0.0, 0.1, 0.3, 0.6, 1.0])
     mesh = IonOpticsMesh((5, 3), (0.0, 0.0), 0.5, "planar", [plate], x_nodes=nodes)
     assert mesh.near_solid[1].all()
-    np.testing.assert_allclose(mesh.distance[1, 1], 0.75, atol=1 / 255)
+    np.testing.assert_allclose(mesh.distance[1, 1], 0.75, atol=1 / 65535)
 
 
 def test_the_field_and_the_solve_converge_at_second_order() -> None:
