@@ -37,6 +37,7 @@ jobs:
         getting-started/installation/index.html
         getting-started/live-demo/index.html
         examples/index.html
+        examples/setup/index.html
         example-scripts/index.html
         example-scripts/einzel-lens-design-map/index.html
         api/beamtracer/index.html
