@@ -324,7 +324,7 @@ class _Field:
             embedded=bodies,
             backend=_patchwork_backend(backend),
             metric="cylindrical" if cylindrical else "cartesian",
-            min_fraction=1.0 / 255.0,
+            min_fraction=1.0e-3,
         )
         #: The patches and the composite nodes.
         self.layout = layout_of(mesh, patches, self.solver.nodes)
@@ -367,9 +367,12 @@ class _Field3D:
         self.mesh = mesh
         shape, h = mesh.shape, mesh.h
         origin, upper = np.array(mesh.origin), np.array(mesh.upper)
+        if any(mesh.periodic) and refinement:
+            raise ValueError("periodic axes do not support refined boxes yet")
         hierarchy = AMRHierarchy(
             base_shape=tuple(n - 1 for n in shape),
             bounds=tuple((origin[a], upper[a]) for a in range(3)),
+            periodic=(False, mesh.periodic[1], mesh.periodic[2]),
             comm=comm,
         )
         patches = patches_of_3d(mesh, refinement)
@@ -416,6 +419,9 @@ class _Field3D:
 
         faces = {}
         for face in FACES_3D:
+            direction, _ = face.split("_")
+            if mesh.periodic["xyz".index(direction)]:
+                continue
             condition = mesh.faces[face]
             value = condition.value
             given = (
@@ -472,7 +478,7 @@ class _Field3D:
             faces=faces,
             embedded=bodies,
             backend=_patchwork_backend(backend),
-            min_fraction=1.0 / 255.0,
+            min_fraction=1.0e-3,
         )
         nodes = self.solver.nodes
         #: The patches and the composite nodes.

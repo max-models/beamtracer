@@ -39,7 +39,7 @@ def _plates(shape=(21, 11), h=1e-3, geometry="planar", **faces) -> IonOpticsMesh
 # -- mesh -------------------------------------------------------------------------------------
 
 
-def test_wall_distance_is_bracketed_in_255ths_of_a_cell() -> None:
+def test_wall_distance_is_bracketed_between_nodes() -> None:
     h = 1e-3
     surface = 5.3e-3
     mesh = IonOpticsMesh(
@@ -51,7 +51,7 @@ def test_wall_distance_is_bracketed_in_255ths_of_a_cell() -> None:
     )
     assert mesh.near_solid[5].all() and not mesh.near_solid[4].any()
     distance = mesh.distance[1, 5]  # node 5 towards +x
-    assert np.allclose(distance, np.floor(0.3 * 255 + 1) / 255, atol=1 / 255)
+    assert np.allclose(distance, 0.3, atol=1.0 / 65535 + 1e-6)
     assert (mesh.fixed_value[6:] == 10.0).all()
 
 

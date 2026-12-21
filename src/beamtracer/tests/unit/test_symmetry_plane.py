@@ -25,7 +25,7 @@ def _plate(
 ) -> ObjectParams:
     """A plate ``[x0, x1] x [y0, y1]``.
 
-    Its edges lie between nodes, off the ``h / 255`` points where the wall distances are
+    Its edges lie between nodes, off the ``h / 65535`` points where the wall distances are
     bracketed: a surface exactly on one is found on either side by rounding, which would
     break the mirror symmetry the tests compare.
     """

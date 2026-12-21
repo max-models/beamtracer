@@ -70,7 +70,7 @@ scripts/check_pypi_dependencies.py   CI check that main uses PyPI dependencies o
 | `BeamSpecies`, `BeamSpecies3D`, `ParticleBeam` | `config.py` | A beam emitted from a line (2D), from a surface (3D), or given trajectory by trajectory. |
 | `ExtractionPlasma`, `NegativeExtractionPlasma` | `config.py` | Boltzmann electrons (positive-ion extraction) or Boltzmann positive ions (negative-ion extraction). |
 | `BeamOptics` | `model.py` | The model. `__init__` builds the mesh, imposed fields and tracer; `run()` calls `vlasov_iterate`; results: `potential`, `state`, `beam_moments(x)`, `state_moments(x, state)`, `plane(x)`, `surface_fields`, `electric_field_at`, `trajectories`, `dataset()`, `write_files()`, `charge_tallies`. |
-| `IonOpticsMesh`, `IonOpticsMesh3D` | `solver/mesh.py`, `mesh3d.py` | Node grid of spacing `h`, electrode classification, wall distances (8 bisection steps, units of `h/255`), graded x mapping (`logical_x`, `index_x`). |
+| `IonOpticsMesh`, `IonOpticsMesh3D` | `solver/mesh.py`, `mesh3d.py` | Node grid of spacing `h`, electrode classification, wall distances (16 bisection steps, units of `h/65535`, fractions at least `1e-3`), graded x mapping (`logical_x`, `index_x`). |
 | `IonOpticsPoisson` | `solver/poisson.py` | `solve(rho, plasma=..., initial=..., fixed_region=...)`; Newton for the Boltzmann term; backends `lu`, `petsc`, `amg`, `multigrid`, `auto` through patchwork's `NodalPoisson`. |
 | `StaggeredElectricField`, `PatchedElectricField(3D)` | `solver/fields.py`, `refinement*.py` | E on edges between nodes, interpolated at points; the patched one picks the finest patch. |
 | `AxisymmetricMagneticField`, `solenoid_on_axis` | `solver/fields.py` | B off the axis from an on-axis profile, to `field_order`. |
@@ -244,8 +244,12 @@ designs from the `Record` and the others serially or in a `WorkerPool`.
   kernels locate points by the uniform logical coordinate (`IonOpticsMesh.logical_x`).
 - 3D grids do not take charge changes, fragmentation, emission or `symmetry_plane`
   (use `symmetry_planes=["y_min", "z_min"]`), nor an imposed electric field map (a
-  uniform E in boxes they do take: `uniform_fields`);
-  `surface_fields` is 2D only.
+  uniform E in boxes they do take: `uniform_fields`); their y and z faces may be
+  `FieldBoundaryCondition.periodic()` (a one-aperture cell; refinement and the GPU
+  tracer do not combine with periodic walls yet); `surface_fields` is 2D only.
+- `FieldMapParams` and `BeamOpticsConfig.field_map` take an in-memory
+  `plasma_data.FieldMap` as well as a file path (the configuration-file form needs a
+  file).
 - The compiled 2D tracer applies only to the solved E alone; anything else silently uses the
   slower NumPy tracer unless `compiled=True` is forced (then it raises).
 - `self_magnetic_field` in 2D needs the NumPy tracer (current deposit).

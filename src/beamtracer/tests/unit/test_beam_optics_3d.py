@@ -15,9 +15,11 @@ from beamtracer import (
     FieldBoundaryCondition,
     GridParams,
     ObjectParams,
+    ParticleBeam,
     Solenoid,
 )
 from beamtracer.config import BeamSpecies3D
+from beamtracer.solver.mesh import FaceCondition
 from beamtracer.solver.tracer3d import beam_on_surface
 
 NEUMANN = FieldBoundaryCondition.neumann(0.0)
@@ -270,3 +272,282 @@ def test_the_configuration_checks_the_dimension() -> None:
     assert round_trip.grid.ndim == 3
     with pytest.raises(NotImplementedError, match="3D"):
         BeamOptics(config).run().surface_fields()
+
+
+def test_a_3d_particle_beam_with_electrons_and_a_field_map_in_a_periodic_cell() -> None:
+    """H- and electrons handed over as a ParticleBeam through periodic y, z walls.
+
+    A one-aperture periodic cell: the extraction plate at +300 V, a B_z map bending
+    the electrons sideways onto it while the H- passes; the periodic potential repeats
+    its first node at the upper y and z faces and the trace records every trajectory's
+    current and species (so the electron current on the electrode is tallied).
+    """
+    from plasma_data import FieldMap
+    from scipy import constants
+
+    radius, h, n = 3.0e-3, 0.5e-3, 12
+    cells = 20
+    length = cells * h
+    nx = round(length / h) + 1
+    plate = ObjectParams(
+        type="aperture3d",
+        axis="x",
+        center_coords=(0.0, 0.0),
+        vertices=((3e-3, 0.9e-3), (3.5e-3, 0.9e-3)),
+        lower_bound=(3e-3, -radius, -radius),
+        upper_bound=(3.5e-3, radius, radius),
+        bc_type="dirichlet",
+        bc_value=300.0,
+    )
+    field_map = FieldMap.from_arrays(
+        {"x": np.linspace(0.0, length, 9)},
+        {"b_field_z": np.full(9, 0.02)},
+        frame="cartesian",
+        source="uniform B_z",
+    )
+    periodic = FieldBoundaryCondition.periodic()
+    config = BeamOpticsConfig(
+        grid=GridParams(
+            ndim=3,
+            num_gridpoints=(nx, n + 1, n + 1),
+            lower_bound=(0.0, -radius, -radius),
+            upper_bound=(length, radius, radius),
+        ),
+        objects={"eg": plate},
+        bcs_field=FieldBCs(
+            FieldBoundaryCondition.dirichlet(0.0),
+            FieldBoundaryCondition.dirichlet(1000.0),
+            periodic,
+            periodic,
+            periodic,
+            periodic,
+        ),
+        beams=[
+            ParticleBeam(
+                "H-",
+                [[0.5e-3, 0.0, 0.0]],
+                [[2.0e5, 0.0, 0.0]],
+                [1e-6],
+                charge=-1.0,
+                mass=1.00849,
+            ),
+            ParticleBeam(
+                "e",
+                [[0.5e-3, 0.0, 0.0]],
+                [[2.0e5, 0.0, 0.0]],
+                [1e-6],
+                charge=-1.0,
+                mass=constants.m_e / constants.atomic_mass,
+            ),
+        ],
+        field_map=field_map,
+        iterations=2,
+        tolerance=0.0,
+        diagnostic_planes=[7.5e-3],
+    )
+    model = BeamOptics(config).run()
+    assert model.stats["electrode"] == 1  # the electrons are turned onto the plate
+    assert model.stats["wall"] == 0  # the periodic y, z faces do not absorb
+    assert model.stats["transmitted"] == 1
+    # the first node repeats at the upper periodic faces
+    np.testing.assert_allclose(model.potential[:, 0, :], model.potential[:, -1, :])
+    np.testing.assert_allclose(model.potential[:, :, 0], model.potential[:, :, -1])
+    # the trace carries the current and species, and the electron is on the plate
+    trace = model.state.trace
+    assert trace.current is not None and trace.species is not None
+    electron = trace.species == 1
+    assert np.all(trace.status[electron] == 3)
+    assert trace.electrode[electron][0] == 0
+    hits = model.plane(7.5e-3)
+    assert np.all(hits.species == 0)
+    assert hits.current[0] == pytest.approx(1e-6)
+    # the deflection map is what turns the electron onto the plate
+    without_field = BeamOptics(config.replace(field_map=None)).run()
+    assert without_field.stats["electrode"] == 0
+    assert without_field.stats["transmitted"] == 2
+    # a heavier electron is not deflected onto the plate either
+    heavier = config.replace(
+        beams=[
+            config.beams[0],
+            ParticleBeam(
+                "e",
+                [[0.5e-3, 0.0, 0.0]],
+                [[2.0e5, 0.0, 0.0]],
+                [1e-6],
+                charge=-1.0,
+                mass=1.00849,
+            ),
+        ]
+    )
+    assert BeamOptics(heavier).run().stats["electrode"] == 0
+
+
+def test_periodic_walls_need_a_3d_grid_and_supported_axes() -> None:
+    periodic = FieldBoundaryCondition.periodic()
+    neumann = FieldBoundaryCondition.neumann(0.0)
+    zero = FieldBoundaryCondition.dirichlet(0.0)
+    with pytest.raises(ValueError, match="periodic walls need a 3D grid"):
+        BeamOpticsConfig(
+            grid=GridParams(
+                ndim=2,
+                num_gridpoints=(11, 9),
+                lower_bound=(0.0, 0.0),
+                upper_bound=(5e-3, 4e-3),
+            ),
+            bcs_field=FieldBCs(zero, zero, neumann, neumann),
+            iterations=1,
+        ).replace(bcs_field=FieldBCs(zero, zero, periodic, periodic))
+    with pytest.raises(ValueError, match="x axis of BeamOptics cannot be periodic"):
+        _diode(three=True).replace(
+            bcs_field=FieldBCs(periodic, periodic, neumann, neumann, neumann, neumann)
+        )
+    config = _diode(three=True).replace(
+        bcs_field=FieldBCs(
+            zero,
+            FieldBoundaryCondition.dirichlet(-3000.0),
+            periodic,
+            periodic,
+            periodic,
+            periodic,
+        )
+    )
+    assert config.bcs_field.periodic_axes[1:] == (True, True)
+    assert config.to_dict()["bcs_field"]["y"] == {"type": "periodic"}
+    assert BeamOpticsConfig.from_dict(config.to_dict()).bcs_field.periodic_axes == (
+        False,
+        True,
+        True,
+    )
+    with pytest.raises(ValueError, match="periodic walls do not support refined"):
+        config.replace(
+            refinement=[
+                {"level": 1, "lower": (0.0, 0.0, 0.0), "upper": (1e-3, 1e-3, 1e-3)}
+            ]
+        )
+
+
+def _periodic_mesh(nx=21, ny=13, nz=13):
+    """A 3D mesh with periodic y and z (the last node of each repeats the first)."""
+    from beamtracer.solver.mesh3d import IonOpticsMesh3D
+
+    h = 0.1
+    length_x = (nx - 1) * h
+    period_y = (ny - 1) * h
+    period_z = (nz - 1) * h
+    return (
+        IonOpticsMesh3D(
+            (nx, ny, nz),
+            (0.0, -0.5 * period_y, -0.5 * period_z),
+            h,
+            faces={
+                "x_min": FaceCondition("dirichlet", 0.0),
+                "x_max": FaceCondition("dirichlet", 0.0),
+            },
+            periodic=(False, True, True),
+        ),
+        length_x,
+        period_y,
+        period_z,
+    )
+
+
+def test_the_periodic_seam_charge_density_is_combined_and_periodic() -> None:
+    from scipy import constants
+
+    from beamtracer.solver.fields3d import StaggeredElectricField3D
+    from beamtracer.solver.tracer import BeamParticles
+    from beamtracer.solver.tracer3d import BeamTracer3D
+
+    mesh, _, _, _ = _periodic_mesh(nx=6, ny=5, nz=5)
+    field = StaggeredElectricField3D(mesh, np.zeros(mesh.shape))
+    tracer = BeamTracer3D(mesh, field, step_fraction=0.5)
+    current = 1.0e-3
+    # place the particle at the upper y seam and the lower z seam so the deposit
+    # lands on the duplicated seam nodes
+    particles = BeamParticles(
+        np.array([[0.2e-3], [0.195], [-0.195]]),
+        np.array([[1.0e5], [0.0], [0.0]]),
+        np.array([-constants.e]),
+        np.array([constants.m_p]),
+        np.array([current]),
+        np.array([0], dtype=np.int32),
+    )
+    trace = tracer.trace(particles)
+    rho = trace.charge_density
+    # the deposit actually touches both seams
+    assert np.max(np.abs(rho[:, 0, :])) > 0.0
+    assert np.max(np.abs(rho[:, :, 0])) > 0.0
+    # the duplicate seam nodes repeat the first node
+    np.testing.assert_allclose(rho[:, 0, :], rho[:, -1, :], rtol=0, atol=1e-30)
+    np.testing.assert_allclose(rho[:, :, 0], rho[:, :, -1], rtol=0, atol=1e-30)
+    # the unique nodes carry all the deposited charge (one step at constant speed)
+    dt = 0.5 * mesh.h / 1.0e5
+    steps = int(trace.steps)
+    volume = mesh.h**3
+    volumes = np.full(rho.shape, volume)
+    volumes[0] *= 0.5
+    volumes[-1] *= 0.5
+    unique = rho[: mesh.shape[0], : mesh.shape[1] - 1, : mesh.shape[2] - 1]
+    node_volumes = volumes[: mesh.shape[0], : mesh.shape[1] - 1, : mesh.shape[2] - 1]
+    deposited = float(np.sum(unique * node_volumes))
+    # the trajectory steps until x reaches the upper face; each step deposits dq dt
+    expected = -current * steps * dt
+    assert abs(deposited) == pytest.approx(abs(expected), rel=1e-9)
+
+
+def test_a_periodic_poisson_solve_has_no_seam_double_count() -> None:
+    from scipy import constants
+
+    from beamtracer.solver.poisson import IonOpticsPoisson
+
+    # a manufactured periodic solution on a 3D mesh: phi = sin(pi x/Lx) cos(2 pi y/Ly)
+    mesh, length_x, period_y, _ = _periodic_mesh(nx=21, ny=17, nz=5)
+    x, y, _ = mesh.nodes()
+    kx, ky = np.pi / length_x, 2.0 * np.pi / period_y
+    exact = np.sin(kx * x) * np.cos(ky * y)
+    rho = constants.epsilon_0 * (kx**2 + ky**2) * exact
+    phi = IonOpticsPoisson(mesh).solve(rho)
+    error = float(np.max(np.abs(phi - exact)))
+    assert error < 0.02
+    # symmetric in the periodic coordinates and repeating at their seams
+    np.testing.assert_allclose(phi[:, 0, :], phi[:, -1, :], atol=1e-12)
+    np.testing.assert_allclose(phi[:, :, 0], phi[:, :, -1], atol=1e-12)
+
+
+def test_the_periodic_field_wraps_coordinates_beyond_the_cell() -> None:
+    from beamtracer.solver.fields3d import StaggeredElectricField3D
+
+    mesh, length_x, period_y, period_z = _periodic_mesh()
+    x, y, z = mesh.nodes()
+    exact = np.sin(np.pi * x / length_x) * np.cos(2.0 * np.pi * y / period_y)
+    field = StaggeredElectricField3D(mesh, exact)
+    points_y = np.array([0.1e-3, 0.3e-3, -0.2e-3])
+    points_z = np.array([0.0, 0.1e-3, -0.1e-3])
+    inside = field(np.full(3, 0.5 * length_x), points_y, points_z)
+    outside = field(
+        np.full(3, 0.5 * length_x),
+        points_y + period_y,
+        points_z - period_z,
+    )
+    for a, b in zip(inside, outside, strict=True):
+        np.testing.assert_allclose(a, b, rtol=1e-12, atol=1e-12)
+    # and matches the analytic gradient at an interior point
+    px = np.array([0.25 * length_x])
+    py = np.array([period_y / 6.0])
+    pz = np.array([0.0])
+    ex, ey, _ = field(px, py, pz)
+    assert ex[0] == pytest.approx(
+        -np.pi
+        / length_x
+        * np.cos(np.pi * px[0] / length_x)
+        * np.cos(2 * np.pi * py[0] / period_y),
+        rel=5e-2,
+    )
+    assert ey[0] == pytest.approx(
+        np.sin(np.pi * px[0] / length_x)
+        * 2
+        * np.pi
+        / period_y
+        * np.sin(2 * np.pi * py[0] / period_y),
+        rel=5e-2,
+    )

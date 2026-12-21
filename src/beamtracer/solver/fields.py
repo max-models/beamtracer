@@ -15,12 +15,14 @@ from beamtracer.kernels.staggered_field_2d import kernel as staggered_field_2d
 from beamtracer.solver.mesh import IonOpticsMesh
 
 
-def _edge_field(phi, solid, near, dist_lo, dist_hi, h, extrapolation):
+def _edge_field(phi, solid, near, dist_lo, dist_hi, h, extrapolation, periodic=False):
     """Return the edge field ``(phi[i-1] - phi[i]) / h`` along axis 0.
 
     The edges next to electrode surfaces are taken from the bracketed surface distance;
     the result is an ``(n + 1, ...)`` array (of any number of dimensions). ``h`` is the
-    spacing, or the ``n - 1`` lengths of the edges along a graded axis.
+    spacing, or the ``n - 1`` lengths of the edges along a graded axis. On a periodic
+    axis (whose last node repeats the first) the two ghost edges take the opposite
+    physical edges instead of the extrapolation.
     """
     n = phi.shape[0]
     out = np.zeros((n + 1, *phi.shape[1:]))
@@ -59,6 +61,10 @@ def _edge_field(phi, solid, near, dist_lo, dist_hi, h, extrapolation):
     inside = np.where(near3 & ~near0, (b - phi3) / (d3 * h_after), inside)
     field = np.where(both, inside, field)
     out[1:-1] = field
+    if periodic:
+        out[0] = out[n - 1]
+        out[n] = out[1]
+        return out
     for end, (edge, first, second) in enumerate(((0, 1, 2), (n, n - 1, n - 2))):
         if extrapolation[end] == "symmetric":
             out[edge] = -out[first]

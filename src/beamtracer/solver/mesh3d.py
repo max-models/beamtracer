@@ -6,8 +6,8 @@ The 3D counterpart of `beamtracer.solver.mesh`: a uniform node grid of spacing `
 - *solid* when an electrode contains it (its potential is the electrode's),
 - *Dirichlet* on a face with a Dirichlet condition,
 - *near solid* when it is free and a neighbour along ``x``, ``y`` or ``z`` is solid; the
-  distance to the electrode surface along that direction is bracketed in 8 bisection steps,
-  in units of ``h / 255``,
+  distance to the electrode surface along that direction is bracketed in 16 bisection steps,
+  in units of ``h / 65535``,
 - *free* otherwise (including the free nodes of Neumann faces and of symmetry planes).
 """
 
@@ -43,10 +43,20 @@ class Electrode3D:
     name: str = ""
 
 
-def _shift(array: np.ndarray, axis: int, step: int, fill: float | int) -> np.ndarray:
-    """``out[i] = array[i + step]`` along ``axis``, ``fill`` beyond the ends."""
-    out = np.full_like(array, fill)
+def _shift(
+    array: np.ndarray, axis: int, step: int, fill: float | int, periodic: bool = False
+) -> np.ndarray:
+    """``out[i] = array[i + step]`` along ``axis``, ``fill`` beyond the ends.
+
+    On a periodic axis (whose array has the first node repeated at the end) the
+    neighbour of node ``i`` is node ``(i + step) mod (n - 1)``.
+    """
     n = array.shape[axis]
+    if periodic:
+        unique = n - 1
+        index = (np.arange(n) + step) % unique
+        return np.take(array, index, axis=axis)
+    out = np.full_like(array, fill)
     target = [slice(None)] * array.ndim
     source = [slice(None)] * array.ndim
     if step > 0:
@@ -62,7 +72,7 @@ def _shift(array: np.ndarray, axis: int, step: int, fill: float | int) -> np.nda
     equations={
         "nodes": r"x_i = x_0 + i h, \qquad y_j = y_0 + j h, \qquad z_k = z_0 + k h",
         "classes": r"\text{solid} \;(\phi = V_\mathrm{electrode}), \quad \text{Dirichlet face}, \quad \text{near solid} \;(\text{a solid neighbour along } \pm x, \pm y, \pm z), \quad \text{free}",
-        "distance": r"d = \frac{s}{255}\, h, \quad s \in \{1, \dots, 255\}, \qquad s \text{ bracketed by 8 bisection steps of the electrode's inside test}",
+        "distance": r"d = \max\left(\frac{s}{65535}, 10^{-3}\right) h, \quad s \in \{1, \dots, 65535\}, \qquad s \text{ bracketed by 16 bisection steps of the electrode's inside test}",
     },
     assumptions=(
         r"equal spacing $h$ on all axes; at least 3 nodes per axis",
@@ -87,6 +97,8 @@ class IonOpticsMesh3D:
     electrodes: Sequence[Electrode3D] = ()
     faces: dict[str, FaceCondition] = field(default_factory=dict)
     symmetry_planes: tuple[str, ...] = ()
+    #: Periodic axes ``(x, y, z)``: a periodic axis repeats its first node at the end.
+    periodic: tuple[bool, bool, bool] = (False, False, False)
 
     #: Planar coordinates, never cylindrical (the 2D mesh's flag, for shared code).
     cylindrical = False
@@ -98,17 +110,26 @@ class IonOpticsMesh3D:
     def _bracket(
         self, index: tuple[np.ndarray, ...], solid: np.ndarray, axis: int, step: int
     ) -> np.ndarray:
-        """Bracket the surface between nodes and their solid neighbours in 8 steps.
+        """Bracket the surface between nodes and their solid neighbours in 16 steps.
 
-        A bisection along the edge, vectorised: the result is in units of ``h / 255`` and
+        A bisection along the edge, vectorised: the result is in units of ``h / 65535`` and
         never zero.
         """
-        start = [self.origin[a] + self.h * index[a] for a in range(3)]
-        surf = np.full(index[0].shape, 0x80, dtype=np.int64)
-        bit = 0x80
-        for _ in range(8):
+        start = [
+            self.origin[a]
+            + self.h
+            * (index[a] % (self.shape[a] - 1) if self.periodic[a] else index[a])
+            for a in range(3)
+        ]
+        surf = np.full(index[0].shape, 0x8000, dtype=np.int64)
+        bit = 0x8000
+        for _ in range(16):
             point = list(start)
-            point[axis] = start[axis] + step * self.h * surf / 255.0
+            point[axis] = start[axis] + step * self.h * surf / 65535.0
+            if self.periodic[axis]:
+                lo = self.origin[axis]
+                period = self.upper[axis] - lo
+                point[axis] = lo + np.mod(point[axis] - lo, period)
             inside = np.zeros(surf.shape, dtype=bool)
             for number, electrode in enumerate(self.electrodes):
                 mine = solid == number
@@ -120,7 +141,7 @@ class IonOpticsMesh3D:
             bit >>= 1
             surf = surf + bit
         surf = np.where(surf == 0, 1, surf)
-        return surf / 255.0
+        return np.maximum(surf / 65535.0, 1.0e-3)
 
     def _classify(self) -> None:
         """Set ``solid``, ``fixed``, ``fixed_value`` and the near-solid distances."""
@@ -153,7 +174,7 @@ class IonOpticsMesh3D:
         #: Free nodes with an electrode neighbour.
         self.near_solid = np.zeros(self.shape, dtype=bool)
         for d, (axis, step) in enumerate(DIRECTIONS_3D):
-            neighbour = _shift(self.solid, axis, step, -1)
+            neighbour = _shift(self.solid, axis, step, -1, periodic=self.periodic[axis])
             near = ~is_solid & (neighbour >= 0)
             self.near_solid |= near
             index = np.nonzero(near)
@@ -178,6 +199,12 @@ class IonOpticsMesh3D:
             raise ValueError(f"unknown faces {sorted(unknown)}")
         self.faces = {face: self.faces.get(face, FaceCondition()) for face in FACES_3D}
         self.symmetry_planes = tuple(self.symmetry_planes)
+        flags = tuple(bool(flag) for flag in self.periodic)
+        if len(flags) != 3:
+            raise ValueError(f"periodic needs one flag per axis, got {flags}")
+        self.periodic = (flags[0], flags[1], flags[2])
+        if self.periodic[0]:
+            raise ValueError("the x axis of the beam tracer cannot be periodic")
         for plane in self.symmetry_planes:
             if plane not in SYMMETRY_PLANES:
                 raise ValueError(
@@ -187,6 +214,9 @@ class IonOpticsMesh3D:
                 raise ValueError(
                     f"the symmetry plane {plane} needs a zero normal derivative"
                 )
+            axis = 1 if plane == "y_min" else 2
+            if self.periodic[axis]:
+                raise ValueError(f"the symmetry plane {plane} is periodic")
         self._classify()
 
     # -- geometry ---------------------------------------------------------------------------
@@ -228,6 +258,15 @@ class IonOpticsMesh3D:
             np.asarray(y, dtype=float),
             np.asarray(z, dtype=float),
         )
+        periodic = getattr(self, "periodic", (False, False, False))
+        if periodic[1]:
+            y = self.origin[1] + np.mod(
+                y - self.origin[1], self.upper[1] - self.origin[1]
+            )
+        if periodic[2]:
+            z = self.origin[2] + np.mod(
+                z - self.origin[2], self.upper[2] - self.origin[2]
+            )
         index = np.full(x.shape, -1, dtype=np.int32)
         for number, electrode in enumerate(self.electrodes):
             free = index < 0

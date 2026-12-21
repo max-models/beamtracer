@@ -235,13 +235,21 @@ class BeamTracer3D:
     # -- geometry ---------------------------------------------------------------------------
 
     def _mesh_points(self, x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """The mesh coordinates of Cartesian points: mirrored onto a symmetry plane's side."""
+        """The mesh coordinates of Cartesian points: mirrored or wrapped to the domain."""
         mesh = self.mesh
         px, py, pz = (np.asarray(x[a], dtype=float) for a in range(3))
         if "y_min" in mesh.symmetry_planes:
             py = mesh.origin[1] + np.abs(py - mesh.origin[1])
         if "z_min" in mesh.symmetry_planes:
             pz = mesh.origin[2] + np.abs(pz - mesh.origin[2])
+        if mesh.periodic[1]:
+            py = mesh.origin[1] + np.mod(
+                py - mesh.origin[1], mesh.upper[1] - mesh.origin[1]
+            )
+        if mesh.periodic[2]:
+            pz = mesh.origin[2] + np.mod(
+                pz - mesh.origin[2], mesh.upper[2] - mesh.origin[2]
+            )
         return px, py, pz
 
     def _subcells(self, ci: np.ndarray, cj: np.ndarray, ck: np.ndarray) -> np.ndarray:
@@ -341,10 +349,23 @@ class BeamTracer3D:
         return meshes, flat, patch_int, patch_real
 
     def _finalize(self, charge: np.ndarray) -> np.ndarray:
-        """Divide the node charges by the node volumes: ``h^3``, halved on each face."""
+        """Divide the node charges by the node volumes: ``h^3``, halved on bounded faces.
+
+        On a periodic axis the array's last node repeats the first: its deposited
+        charge is added into the first node, which is then copied to the last, so the
+        returned density is periodic and the unique nodes carry the whole charge.
+        """
         density = charge / self.mesh.h**3
         for axis in range(3):
             index: list[Any] = [slice(None)] * 3
+            if self.mesh.periodic[axis]:
+                first: list[Any] = [slice(None)] * 3
+                last: list[Any] = [slice(None)] * 3
+                first[axis] = 0
+                last[axis] = -1
+                density[tuple(first)] = density[tuple(first)] + density[tuple(last)]
+                density[tuple(last)] = density[tuple(first)]
+                continue
             for end in (0, -1):
                 index[axis] = end
                 density[tuple(index)] *= 2.0
@@ -419,6 +440,8 @@ class BeamTracer3D:
         threads = 1 if on_gpu else max(1, min(_num_threads(), start_host.size))
         mirror_y = int("y_min" in mesh.symmetry_planes)
         mirror_z = int("z_min" in mesh.symmetry_planes)
+        periodic_y = int(mesh.periodic[1])
+        periodic_z = int(mesh.periodic[2])
         nodes = int(patch_int[:, 6].sum())
         initial = (
             x_host.copy(),
@@ -461,7 +484,7 @@ class BeamTracer3D:
                     self.step_fraction, self.max_steps,
                     cells, subcells, SUBCELLS_3D, planes_dev, hits, counts,
                     path_slot, paths, path_count, threads, charge,
-                    has_j, current_nodes, inv_c2,
+                    has_j, current_nodes, inv_c2, periodic_y, periodic_z,
                 )  # fmt: skip
                 active_host = host(active)
                 stat = host(status)
@@ -542,5 +565,7 @@ class BeamTracer3D:
             ],
             trajectory_species=species[saved_ids],
             steps=int(host(steps).max()) if n else 0,
+            current=np.asarray(particles.current, dtype=float).copy(),
+            species=np.asarray(particles.species, dtype=np.int32).copy(),
             current_density=current_density,
         )

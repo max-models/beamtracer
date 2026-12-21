@@ -6,8 +6,8 @@ for a cylindrically symmetric (``"cylindrical"``) geometry with the axis at ``r 
 - *solid* when an electrode contains it (its potential is the electrode's),
 - *Dirichlet* on a face with a Dirichlet condition,
 - *near solid* when it is free and a neighbour along ``x`` or ``y`` is solid; the distance to
-  the electrode surface along that direction is bracketed in 8 bisection steps, in units of
-  ``h / 255``,
+  the electrode surface along that direction is bracketed in 16 bisection steps, in units of
+  ``h / 65535``,
 - *free* otherwise (including the free nodes of Neumann faces and of the symmetry axis).
 """
 
@@ -70,7 +70,7 @@ class FaceCondition:
     equations={
         "nodes": r"x_i = x_0 + i h \ \text{(or the given } x_i \text{ of a graded axis)}, \qquad y_j = y_0 + j h \quad (y = r \text{ in cylindrical geometry})",
         "classes": r"\text{solid} \;(\phi = V_\mathrm{electrode}), \quad \text{Dirichlet face}, \quad \text{near solid} \;(\text{a solid neighbour along } \pm x, \pm y), \quad \text{free}",
-        "distance": r"d = \frac{s}{255}\, \ell, \quad s \in \{1, \dots, 255\}, \qquad s \text{ bracketed by 8 bisection steps of the electrode's inside test}, \ \ell \text{ the edge's length}",
+        "distance": r"d = \max\left(\frac{s}{65535}, 10^{-3}\right) \ell, \quad s \in \{1, \dots, 65535\}, \qquad s \text{ bracketed by 16 bisection steps of the electrode's inside test}, \ \ell \text{ the edge's length}",
     },
     assumptions=(
         r"equal spacing $h$ on both axes, or along $x$ the given increasing nodes (a graded beam axis); at least 3 nodes per axis",
@@ -127,19 +127,19 @@ class IonOpticsMesh:
     def _bracket(
         self, i: np.ndarray, j: np.ndarray, solid: np.ndarray, axis: int, step: int
     ) -> np.ndarray:
-        """Bracket the surface between nodes and their solid neighbours in 8 steps.
+        """Bracket the surface between nodes and their solid neighbours in 16 steps.
 
         A bisection along the edge, vectorised: the result is in units of the edge's
-        length over 255 (``h / 255`` on a uniform mesh) and never zero.
+        length over 65535 (``h / 65535`` on a uniform mesh) and at least 1/1000.
         """
         x0 = self.x[i]
         y0 = self.origin[1] + self.h * j
         # the edge's length: along a graded x axis that of the edge towards the neighbour
         edge = self.h if axis == 1 else self.dx[i if step > 0 else i - 1]
-        surf = np.full(i.shape, 0x80, dtype=np.int64)
-        bit = 0x80
-        for _ in range(8):
-            offset = step * edge * surf / 255.0
+        surf = np.full(i.shape, 0x8000, dtype=np.int64)
+        bit = 0x8000
+        for _ in range(16):
+            offset = step * edge * surf / 65535.0
             xt = x0 + offset if axis == 0 else x0
             yt = y0 + offset if axis == 1 else y0
             inside = np.zeros(i.shape, dtype=bool)
@@ -153,7 +153,7 @@ class IonOpticsMesh:
             bit >>= 1
             surf = surf + bit
         surf = np.where(surf == 0, 1, surf)
-        return surf / 255.0
+        return np.maximum(surf / 65535.0, 1.0e-3)
 
     # -- classification ---------------------------------------------------------------------
 
