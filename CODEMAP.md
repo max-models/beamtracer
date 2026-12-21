@@ -244,8 +244,12 @@ designs from the `Record` and the others serially or in a `WorkerPool`.
   kernels locate points by the uniform logical coordinate (`IonOpticsMesh.logical_x`).
 - 3D grids do not take charge changes, fragmentation, emission or `symmetry_plane`
   (use `symmetry_planes=["y_min", "z_min"]`), nor an imposed electric field map (a
-  uniform E in boxes they do take: `uniform_fields`);
-  `surface_fields` is 2D only.
+  uniform E in boxes they do take: `uniform_fields`); their y and z faces may be
+  `FieldBoundaryCondition.periodic()` (a one-aperture cell; refinement and the GPU
+  tracer do not combine with periodic walls yet); `surface_fields` is 2D only.
+- `FieldMapParams` and `BeamOpticsConfig.field_map` take an in-memory
+  `plasma_data.FieldMap` as well as a file path (the configuration-file form needs a
+  file).
 - The compiled 2D tracer applies only to the solved E alone; anything else silently uses the
   slower NumPy tracer unless `compiled=True` is forced (then it raises).
 - `self_magnetic_field` in 2D needs the NumPy tracer (current deposit).

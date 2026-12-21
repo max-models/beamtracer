@@ -179,3 +179,26 @@ def test_config_round_trip_and_checks(tmp_path) -> None:
     assert _planar().to_dict().get("field_map") is None
     with pytest.raises(ValueError, match="outside must be"):
         FieldMapParams("map.nc", outside="nearest")
+
+
+def test_an_in_memory_field_map_traces_like_its_file(tmp_path) -> None:
+    """A FieldMap passed in memory gives the same trace as the same map in a file."""
+    from plasma_data import FieldMap
+
+    b = 0.01
+    field_map = FieldMap.from_arrays(
+        {"x": [-1.0, 1.0], "y": [-1.0, 1.0]},
+        {"b_field_z": np.full((2, 2), b)},
+    )
+    path = tmp_path / "planar.nc"
+    field_map.write(path)
+    in_memory = BeamOptics(_planar(field_map)).run()
+    from_file = BeamOptics(_planar(str(path))).run()
+    np.testing.assert_allclose(in_memory.potential, from_file.potential, atol=1e-12)
+    np.testing.assert_allclose(
+        in_memory.plane(9e-3).point, from_file.plane(9e-3).point, atol=1e-12
+    )
+    with pytest.raises(ValueError, match="no configuration-file form"):
+        _planar(field_map).to_dict()
+    with pytest.raises(ValueError, match="not both"):
+        FieldMapParams(field_map=field_map, file=str(path))

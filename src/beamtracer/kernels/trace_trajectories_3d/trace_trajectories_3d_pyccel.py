@@ -58,6 +58,8 @@ def trace_trajectories_3d(
     has_j: int,
     current: "float[:,:]",
     inv_c2: float,
+    periodic_y: int,
+    periodic_z: int,
 ) -> None:
     """Trace the ``active`` trajectories until they end, or reach a surface.
 
@@ -85,6 +87,9 @@ def trace_trajectories_3d(
     With ``mirror_y`` (``mirror_z``) the lower ``y`` (``z``) face is a symmetry plane: a
     point below it sees the field of its mirror image, ``E_y`` (``E_z``) and the other two
     components of ``B`` changing sign, deposits there, and only the upper face is an exit.
+    With ``periodic_y`` (``periodic_z``) the axis wraps with the period
+    ``upper - origin`` (the last node of a periodic axis repeats the first); particles,
+    field gathers and deposits wrap across the seam, and the axis is not an exit.
 
     ``status`` ends as 0-4 (transmitted, backward, wall, electrode, max steps), or -2 for an
     end point in a sub-cell that an electrode surface cuts: the caller decides those with
@@ -114,6 +119,8 @@ def trace_trajectories_3d(
     n_planes = planes.shape[0]
     capacity = hits.shape[2]
     path_capacity = paths.shape[1]
+    period_y = upper_y - origin_y
+    period_z = upper_z - origin_z
     # fmt: off
     #$ omp parallel for schedule(static, 1) num_threads(num_threads) private(t, m, k, slot, nstage, have, ce0, ce1, ce2, cb0, cb1, cb2, x0, x1, x2, v0, v1, v2, qmk, ns, st, stage, q0, q1, q2, p0, p1, p2, s1, s2, sx, sy, sz, s, i, j, kz, a, b, c, w000, w001, w010, w011, w100, w101, w110, w111, n0, e0, e1, e2, b0, b1, b2, g0, g1, g2, a0, a1, a2, kx0, kx1, kx2, sx0, sx1, sx2, sv0, sv1, sv2, speed, accel, dt, d2, hdt, dt6, y0, y1, y2, w0, w1, w2, m0, m1, m2, deposit, p, xp, before, after, cc, px, py, pz, cell, si, sj, sk, e, tau, f, gv, gw, gk, pp, qq, jd0, jd1, jd2, bi, bj, bk, ba, bbb, bc, bcc, nb, jc, pnx, pny, pnz, ofx, ofy, ofz, ofn, pox, poy, poz, phh, hloc, ci, di, dj)
     # fmt: on
@@ -152,6 +159,16 @@ def trace_trajectories_3d(
                     p1 = 2.0 * origin_y - p1
                 if mirror_z != 0 and p2 < origin_z:
                     p2 = 2.0 * origin_z - p2
+                if periodic_y != 0:
+                    while p1 >= upper_y:
+                        p1 = p1 - period_y
+                    while p1 < origin_y:
+                        p1 = p1 + period_y
+                if periodic_z != 0:
+                    while p2 >= upper_z:
+                        p2 = p2 - period_z
+                    while p2 < origin_z:
+                        p2 = p2 + period_z
                 hloc = h
                 for qq in range(n_patches - 1):
                     if (
@@ -190,6 +207,16 @@ def trace_trajectories_3d(
                         if mirror_z != 0 and p2 < origin_z:
                             p2 = 2.0 * origin_z - p2
                             s2 = -1.0
+                        if periodic_y != 0:
+                            while p1 >= upper_y:
+                                p1 = p1 - period_y
+                            while p1 < origin_y:
+                                p1 = p1 + period_y
+                        if periodic_z != 0:
+                            while p2 >= upper_z:
+                                p2 = p2 - period_z
+                            while p2 < origin_z:
+                                p2 = p2 + period_z
                         # the finest patch containing the point
                         pp = n_patches - 1
                         for qq in range(n_patches - 1):
@@ -453,6 +480,16 @@ def trace_trajectories_3d(
                     m1 = 2.0 * origin_y - m1
                 if mirror_z != 0 and m2 < origin_z:
                     m2 = 2.0 * origin_z - m2
+                if periodic_y != 0:
+                    while m1 >= upper_y:
+                        m1 = m1 - period_y
+                    while m1 < origin_y:
+                        m1 = m1 + period_y
+                if periodic_z != 0:
+                    while m2 >= upper_z:
+                        m2 = m2 - period_z
+                    while m2 < origin_z:
+                        m2 = m2 + period_z
                 pp = n_patches - 1
                 for qq in range(n_patches - 1):
                     if (
@@ -574,14 +611,36 @@ def trace_trajectories_3d(
                         cc = counts[k, p]
                         if cc < capacity:
                             hits[k, p, cc, 0] = xp
-                            hits[k, p, cc, 1] = x1 + s * (y1 - x1)
-                            hits[k, p, cc, 2] = x2 + s * (y2 - x2)
+                            p1 = x1 + s * (y1 - x1)
+                            p2 = x2 + s * (y2 - x2)
+                            if periodic_y != 0:
+                                while p1 >= upper_y:
+                                    p1 = p1 - period_y
+                                while p1 < origin_y:
+                                    p1 = p1 + period_y
+                            if periodic_z != 0:
+                                while p2 >= upper_z:
+                                    p2 = p2 - period_z
+                                while p2 < origin_z:
+                                    p2 = p2 + period_z
+                            hits[k, p, cc, 1] = p1
+                            hits[k, p, cc, 2] = p2
                             hits[k, p, cc, 3] = gv * v0 + s * (gw * w0 - gv * v0)
                             hits[k, p, cc, 4] = gv * v1 + s * (gw * w1 - gv * v1)
                             hits[k, p, cc, 5] = gv * v2 + s * (gw * w2 - gv * v2)
                             hits[k, p, cc, 6] = 1.0 if after >= 0.0 else -1.0
                             hits[k, p, cc, 7] = 1.0 * ns
                         counts[k, p] = cc + 1
+                if periodic_y != 0:
+                    while y1 >= upper_y:
+                        y1 = y1 - period_y
+                    while y1 < origin_y:
+                        y1 = y1 + period_y
+                if periodic_z != 0:
+                    while y2 >= upper_z:
+                        y2 = y2 - period_z
+                    while y2 < origin_z:
+                        y2 = y2 + period_z
                 x0 = y0
                 x1 = y1
                 x2 = y2
@@ -608,7 +667,9 @@ def trace_trajectories_3d(
                     st = 0
                 elif px < origin_x:
                     st = 1
-                elif py > upper_y or py < origin_y or pz > upper_z or pz < origin_z:
+                elif (periodic_y == 0 and (py > upper_y or py < origin_y)) or (
+                    periodic_z == 0 and (pz > upper_z or pz < origin_z)
+                ):
                     st = 2
                 else:
                     i = int((px - origin_x) / h)

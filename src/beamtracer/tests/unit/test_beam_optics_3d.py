@@ -15,6 +15,7 @@ from beamtracer import (
     FieldBoundaryCondition,
     GridParams,
     ObjectParams,
+    ParticleBeam,
     Solenoid,
 )
 from beamtracer.config import BeamSpecies3D
@@ -270,3 +271,136 @@ def test_the_configuration_checks_the_dimension() -> None:
     assert round_trip.grid.ndim == 3
     with pytest.raises(NotImplementedError, match="3D"):
         BeamOptics(config).run().surface_fields()
+
+
+def test_a_3d_particle_beam_with_electrons_and_a_field_map_in_a_periodic_cell() -> None:
+    """H- and electrons handed over as a ParticleBeam through periodic y, z walls.
+
+    A one-aperture periodic cell: the extraction plate at +300 V, a B_z map bending
+    the electrons sideways onto it while the H- passes; the periodic potential repeats
+    its first node at the upper y and z faces and the trace records every trajectory's
+    current and species (so the electron current on the electrode is tallied).
+    """
+    from plasma_data import FieldMap
+    from scipy import constants
+
+    radius, h, n = 3.0e-3, 0.5e-3, 12
+    cells = 20
+    length = cells * h
+    nx = round(length / h) + 1
+    plate = ObjectParams(
+        type="aperture3d",
+        axis="x",
+        center_coords=(0.0, 0.0),
+        vertices=((3e-3, 0.9e-3), (3.5e-3, 0.9e-3)),
+        lower_bound=(3e-3, -radius, -radius),
+        upper_bound=(3.5e-3, radius, radius),
+        bc_type="dirichlet",
+        bc_value=300.0,
+    )
+    field_map = FieldMap.from_arrays(
+        {"x": np.linspace(0.0, length, 9)},
+        {"b_field_z": np.full(9, 0.02)},
+        frame="cartesian",
+        source="uniform B_z",
+    )
+    periodic = FieldBoundaryCondition.periodic()
+    config = BeamOpticsConfig(
+        grid=GridParams(
+            ndim=3,
+            num_gridpoints=(nx, n + 1, n + 1),
+            lower_bound=(0.0, -radius, -radius),
+            upper_bound=(length, radius, radius),
+        ),
+        objects={"eg": plate},
+        bcs_field=FieldBCs(
+            FieldBoundaryCondition.dirichlet(0.0),
+            FieldBoundaryCondition.dirichlet(1000.0),
+            periodic,
+            periodic,
+            periodic,
+            periodic,
+        ),
+        beams=[
+            ParticleBeam(
+                "H-",
+                [[0.5e-3, 0.0, 0.0]],
+                [[2.0e5, 0.0, 0.0]],
+                [1e-6],
+                charge=-1.0,
+                mass=1.00849,
+            ),
+            ParticleBeam(
+                "e",
+                [[0.5e-3, 0.95e-3, 0.0]],
+                [[2.0e5, 0.0, 0.0]],
+                [1e-6],
+                charge=-1.0,
+                mass=constants.m_e / constants.atomic_mass,
+            ),
+        ],
+        field_map=field_map,
+        iterations=2,
+        tolerance=0.0,
+        diagnostic_planes=[7.5e-3],
+    )
+    model = BeamOptics(config).run()
+    assert model.stats["electrode"] == 1  # the electrons are turned onto the plate
+    assert model.stats["wall"] == 0  # the periodic y, z faces do not absorb
+    assert model.stats["transmitted"] == 1
+    # the first node repeats at the upper periodic faces
+    np.testing.assert_allclose(model.potential[:, 0, :], model.potential[:, -1, :])
+    np.testing.assert_allclose(model.potential[:, :, 0], model.potential[:, :, -1])
+    # the trace carries the current and species, and the electron is on the plate
+    trace = model.state.trace
+    assert trace.current is not None and trace.species is not None
+    electron = trace.species == 1
+    assert np.all(trace.status[electron] == 3)
+    assert trace.electrode[electron][0] == 0
+    hits = model.plane(7.5e-3)
+    assert np.all(hits.species == 0)
+    assert hits.current[0] == pytest.approx(1e-6)
+
+
+def test_periodic_walls_need_a_3d_grid_and_supported_axes() -> None:
+    periodic = FieldBoundaryCondition.periodic()
+    neumann = FieldBoundaryCondition.neumann(0.0)
+    zero = FieldBoundaryCondition.dirichlet(0.0)
+    with pytest.raises(ValueError, match="periodic walls need a 3D grid"):
+        BeamOpticsConfig(
+            grid=GridParams(
+                ndim=2,
+                num_gridpoints=(11, 9),
+                lower_bound=(0.0, 0.0),
+                upper_bound=(5e-3, 4e-3),
+            ),
+            bcs_field=FieldBCs(zero, zero, neumann, neumann),
+            iterations=1,
+        ).replace(bcs_field=FieldBCs(zero, zero, periodic, periodic))
+    with pytest.raises(ValueError, match="x axis of BeamOptics cannot be periodic"):
+        _diode(three=True).replace(
+            bcs_field=FieldBCs(periodic, periodic, neumann, neumann, neumann, neumann)
+        )
+    config = _diode(three=True).replace(
+        bcs_field=FieldBCs(
+            zero,
+            FieldBoundaryCondition.dirichlet(-3000.0),
+            periodic,
+            periodic,
+            periodic,
+            periodic,
+        )
+    )
+    assert config.bcs_field.periodic_axes[1:] == (True, True)
+    assert config.to_dict()["bcs_field"]["y"] == {"type": "periodic"}
+    assert BeamOpticsConfig.from_dict(config.to_dict()).bcs_field.periodic_axes == (
+        False,
+        True,
+        True,
+    )
+    with pytest.raises(ValueError, match="periodic walls do not support refined"):
+        config.replace(
+            refinement=[
+                {"level": 1, "lower": (0.0, 0.0, 0.0), "upper": (1e-3, 1e-3, 1e-3)}
+            ]
+        )

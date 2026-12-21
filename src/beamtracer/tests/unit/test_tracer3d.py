@@ -86,7 +86,7 @@ def _kernel_case(
         np.array([5e-3, 11e-3]), np.zeros((n, 2, 3, 8)), np.zeros((n, 2), dtype=np.int64),
         slot, np.zeros((slot.max() + 1, 10, 3)), np.zeros(slot.max() + 1, dtype=np.int64),
         2, np.zeros((2, offsets[3])), 1, np.zeros((2, 3 * nx * ny * nz)),
-        INV_C2 if relativistic else 0.0,
+        INV_C2 if relativistic else 0.0, 0, 0,
     ]  # fmt: skip
 
 

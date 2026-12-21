@@ -103,6 +103,7 @@ class StaggeredElectricField3D:
                 front(mesh.distance[2 * axis + 1]),
                 mesh.h,
                 self.extrapolation[2 * axis : 2 * axis + 2],
+                periodic=mesh.periodic[axis],
             )
             edges.append(np.ascontiguousarray(np.moveaxis(edge, 0, axis)))
         self.fx, self.fy, self.fz = edges

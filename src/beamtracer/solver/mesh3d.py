@@ -43,10 +43,20 @@ class Electrode3D:
     name: str = ""
 
 
-def _shift(array: np.ndarray, axis: int, step: int, fill: float | int) -> np.ndarray:
-    """``out[i] = array[i + step]`` along ``axis``, ``fill`` beyond the ends."""
-    out = np.full_like(array, fill)
+def _shift(
+    array: np.ndarray, axis: int, step: int, fill: float | int, periodic: bool = False
+) -> np.ndarray:
+    """``out[i] = array[i + step]`` along ``axis``, ``fill`` beyond the ends.
+
+    On a periodic axis (whose array has the first node repeated at the end) the
+    neighbour of node ``i`` is node ``(i + step) mod (n - 1)``.
+    """
     n = array.shape[axis]
+    if periodic:
+        unique = n - 1
+        index = (np.arange(n) + step) % unique
+        return np.take(array, index, axis=axis)
+    out = np.full_like(array, fill)
     target = [slice(None)] * array.ndim
     source = [slice(None)] * array.ndim
     if step > 0:
@@ -87,6 +97,8 @@ class IonOpticsMesh3D:
     electrodes: Sequence[Electrode3D] = ()
     faces: dict[str, FaceCondition] = field(default_factory=dict)
     symmetry_planes: tuple[str, ...] = ()
+    #: Periodic axes ``(x, y, z)``: a periodic axis repeats its first node at the end.
+    periodic: tuple[bool, bool, bool] = (False, False, False)
 
     #: Planar coordinates, never cylindrical (the 2D mesh's flag, for shared code).
     cylindrical = False
@@ -103,7 +115,12 @@ class IonOpticsMesh3D:
         A bisection along the edge, vectorised: the result is in units of ``h / 255`` and
         never zero.
         """
-        start = [self.origin[a] + self.h * index[a] for a in range(3)]
+        start = [
+            self.origin[a]
+            + self.h
+            * (index[a] % (self.shape[a] - 1) if self.periodic[a] else index[a])
+            for a in range(3)
+        ]
         surf = np.full(index[0].shape, 0x80, dtype=np.int64)
         bit = 0x80
         for _ in range(8):
@@ -153,7 +170,7 @@ class IonOpticsMesh3D:
         #: Free nodes with an electrode neighbour.
         self.near_solid = np.zeros(self.shape, dtype=bool)
         for d, (axis, step) in enumerate(DIRECTIONS_3D):
-            neighbour = _shift(self.solid, axis, step, -1)
+            neighbour = _shift(self.solid, axis, step, -1, periodic=self.periodic[axis])
             near = ~is_solid & (neighbour >= 0)
             self.near_solid |= near
             index = np.nonzero(near)
@@ -178,6 +195,11 @@ class IonOpticsMesh3D:
             raise ValueError(f"unknown faces {sorted(unknown)}")
         self.faces = {face: self.faces.get(face, FaceCondition()) for face in FACES_3D}
         self.symmetry_planes = tuple(self.symmetry_planes)
+        self.periodic = tuple(bool(flag) for flag in self.periodic)
+        if len(self.periodic) != 3:
+            raise ValueError(f"periodic needs one flag per axis, got {self.periodic}")
+        if self.periodic[0]:
+            raise ValueError("the x axis of the beam tracer cannot be periodic")
         for plane in self.symmetry_planes:
             if plane not in SYMMETRY_PLANES:
                 raise ValueError(
@@ -187,6 +209,9 @@ class IonOpticsMesh3D:
                 raise ValueError(
                     f"the symmetry plane {plane} needs a zero normal derivative"
                 )
+            axis = 1 if plane == "y_min" else 2
+            if self.periodic[axis]:
+                raise ValueError(f"the symmetry plane {plane} is periodic")
         self._classify()
 
     # -- geometry ---------------------------------------------------------------------------
@@ -228,6 +253,15 @@ class IonOpticsMesh3D:
             np.asarray(y, dtype=float),
             np.asarray(z, dtype=float),
         )
+        periodic = getattr(self, "periodic", (False, False, False))
+        if periodic[1]:
+            y = self.origin[1] + np.mod(
+                y - self.origin[1], self.upper[1] - self.origin[1]
+            )
+        if periodic[2]:
+            z = self.origin[2] + np.mod(
+                z - self.origin[2], self.upper[2] - self.origin[2]
+            )
         index = np.full(x.shape, -1, dtype=np.int32)
         for number, electrode in enumerate(self.electrodes):
             free = index < 0

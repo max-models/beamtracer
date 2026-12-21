@@ -385,27 +385,63 @@ class AxialField:
 
 @dataclass(frozen=True)
 class FieldMapParams:
-    """An imposed E and/or B from a field map file (`plasma_data.field_map`).
+    """An imposed E and/or B from a field map (`plasma_data.field_map`).
 
-    ``file`` is a netCDF field map in the shared layout (as picnic writes them), its
-    ``frame`` that of the grid (``"cartesian"`` planar, ``"cylindrical"`` for
-    ``(x, r)``) and its dims in ``(x, y)``. Its ``e_field_*`` add to the solved
-    field, its ``b_field_*`` to the solenoids; ``outside`` is what the field is beyond
-    the map: ``"clip"`` (the boundary value), ``"zero"`` or ``"error"``.
+    ``file`` is a netCDF field map in the shared layout (as picnic writes them), or
+    ``field_map`` an in-memory `FieldMap` (a file may be written for the configuration
+    form); its ``frame`` is that of the grid (``"cartesian"`` planar,
+    ``"cylindrical"`` for ``(x, r)``) and its dims in ``(x, y)`` or ``(x, y, z)`` for
+    a 3D grid. Its ``e_field_*`` add to the solved field, its ``b_field_*`` to the
+    solenoids or 3D field; ``outside`` is what the field is beyond the map: ``"clip"``
+    (the boundary value), ``"zero"`` or ``"error"``.
     """
 
-    file: str
+    file: str | None = None
     outside: str = "clip"
+    field_map: FieldMap | None = None
 
     def __post_init__(self) -> None:
-        """Store the file as a string and check ``outside``."""
-        object.__setattr__(self, "file", str(self.file))
+        """Store the file and check the map and ``outside``."""
+        if (self.file is None) == (self.field_map is None):
+            raise ValueError("give a field-map file or an in-memory FieldMap, not both")
+        if self.file is not None:
+            object.__setattr__(self, "file", str(self.file))
+        elif not isinstance(self.field_map, FieldMap):
+            raise TypeError(
+                f"field_map must be a plasma_data.FieldMap, got {type(self.field_map).__name__}"
+            )
         if self.outside not in OUTSIDE:
             raise ValueError(f"outside must be one of {OUTSIDE}, got {self.outside!r}")
 
     def read(self) -> FieldMap:
-        """Read the map."""
+        """Return the map, reading the file or the in-memory map."""
+        if self.field_map is not None:
+            return self.field_map
+        assert self.file is not None
         return FieldMap.read(self.file, outside=self.outside)
+
+    def to_dict(self) -> ConfigDict:
+        """Return the configuration-file form (only for a map read from a file)."""
+        if self.file is None:
+            raise ValueError(
+                "an in-memory field map has no configuration-file form; write it to a "
+                "file first (FieldMap.write) and pass its path"
+            )
+        return {"file": self.file, "outside": self.outside}
+
+    @classmethod
+    def from_dict(cls, params: Mapping[str, Any]) -> FieldMapParams:
+        """Read ``{file, outside}``."""
+        unknown = set(params) - {"file", "outside", "field_map"}
+        if unknown or "file" not in params:
+            raise ValueError(
+                f"a field map needs a file and optionally outside, got {sorted(params)}"
+            )
+        return cls(
+            file=params["file"],
+            outside=params.get("outside", "clip"),
+            field_map=params.get("field_map"),
+        )
 
 
 @dataclass(frozen=True)
@@ -760,6 +796,20 @@ class BeamOpticsConfig:
     def _check_dimension(self) -> None:
         """Check that the beams, objects and settings fit the grid's dimension."""
         three = self.grid.ndim == 3
+        periodic = self.bcs_field.periodic_axes if self.bcs_field is not None else ()
+        if any(periodic):
+            if not three:
+                raise ValueError("periodic walls need a 3D grid")
+            if periodic[0]:
+                raise ValueError("the x axis of BeamOptics cannot be periodic")
+            if len(periodic) > 1 and periodic[1] and "y_min" in self.symmetry_planes:
+                raise ValueError("the symmetry plane y_min cannot be periodic")
+            if len(periodic) > 2 and periodic[2] and "z_min" in self.symmetry_planes:
+                raise ValueError("the symmetry plane z_min cannot be periodic")
+            if self.refinement or self.adaptive_refinement is not None:
+                raise ValueError("periodic walls do not support refined boxes yet")
+            if self.tracer_device == "gpu":
+                raise ValueError("periodic walls do not support the GPU tracer yet")
         for name, obj in self.objects.items():
             if any((s.type in OBJECT_TYPES_3D) != three for s in obj.shape_list):
                 raise ValueError(
@@ -845,6 +895,8 @@ class BeamOpticsConfig:
         self.axial_field = coerce(AxialField, self.axial_field)
         if isinstance(self.field_map, (str, Path)):
             self.field_map = FieldMapParams(str(self.field_map))
+        elif isinstance(self.field_map, FieldMap):
+            self.field_map = FieldMapParams(field_map=self.field_map)
         self.field_map = coerce(FieldMapParams, self.field_map)
         self.compensation = [
             coerce(SpaceChargeCompensation, c) for c in self.compensation
@@ -937,7 +989,7 @@ class BeamOpticsConfig:
             None if self.axial_field is None else dataclass_to_dict(self.axial_field)
         )
         params["field_map"] = (
-            None if self.field_map is None else dataclass_to_dict(self.field_map)
+            None if self.field_map is None else self.field_map.to_dict()
         )
         params["compensation"] = [dataclass_to_dict(c) for c in self.compensation]
         params["uniform_fields"] = [dataclass_to_dict(f) for f in self.uniform_fields]

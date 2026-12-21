@@ -63,7 +63,8 @@ __device__ static void fields_3d(
     const Array1D<double>& fzs, const Array2D<long long>& patch_int,
     const Array2D<double>& patch_real, long long n_patches, const Array4D<double>& bn,
     long long has_b, double origin_x, double origin_y, double origin_z, double h,
-    long long mirror_y, long long mirror_z, double* e, double* b
+    double upper_y, double upper_z, long long mirror_y, long long mirror_z,
+    long long periodic_y, long long periodic_z, double* e, double* b
 ) {
     double s1 = 1.0, s2 = 1.0;
     if (mirror_y != 0 && q1 < origin_y) {
@@ -73,6 +74,16 @@ __device__ static void fields_3d(
     if (mirror_z != 0 && q2 < origin_z) {
         q2 = 2.0 * origin_z - q2;
         s2 = -1.0;
+    }
+    if (periodic_y != 0) {
+        const double period = upper_y - origin_y;
+        while (q1 >= upper_y) q1 -= period;
+        while (q1 < origin_y) q1 += period;
+    }
+    if (periodic_z != 0) {
+        const double period = upper_z - origin_z;
+        while (q2 >= upper_z) q2 -= period;
+        while (q2 < origin_z) q2 += period;
     }
     const long long pp = patch_of(q0, q1, q2, patch_real, n_patches);
     const long long nx = patch_int(pp, 0), ny = patch_int(pp, 1), nz = patch_int(pp, 2);
@@ -159,7 +170,9 @@ void trace_trajectories_3d(
     Array2D<double> charge,
     long long has_j,
     Array2D<double> current,
-    double inv_c2
+    double inv_c2,
+    long long periodic_y,
+    long long periodic_z
 ) {
     const long long m = blockDim.x * (long long)blockIdx.x + threadIdx.x;
     if (m >= active.shape[0]) return;
@@ -168,6 +181,8 @@ void trace_trajectories_3d(
                     nz = patch_int(n_patches - 1, 2);
     const long long n_planes = planes.shape[0];
     const long long capacity = hits.shape[2];
+    const double period_y = upper_y - origin_y;
+    const double period_z = upper_z - origin_z;
     const long long k = active(m);
     const long long slot = path_slot(k);
     const long long path_capacity = paths.shape[1];
@@ -182,7 +197,7 @@ void trace_trajectories_3d(
     while (ns < max_steps) {
         if (!have) {
             fields_3d(xs[0], xs[1], xs[2], fxs, fys, fzs, patch_int, patch_real, n_patches, bn, has_b, origin_x, origin_y,
-                      origin_z, h, mirror_y, mirror_z, e, b);
+                      origin_z, h, upper_y, upper_z, mirror_y, mirror_z, periodic_y, periodic_z, e, b);
         }
         double a[3];
         lorentz(qmk, e, b, vs, inv_c2, a);
@@ -193,6 +208,14 @@ void trace_trajectories_3d(
         double fy0 = xs[1], fz0 = xs[2];
         if (mirror_y != 0 && fy0 < origin_y) fy0 = 2.0 * origin_y - fy0;
         if (mirror_z != 0 && fz0 < origin_z) fz0 = 2.0 * origin_z - fz0;
+        if (periodic_y != 0) {
+            while (fy0 >= upper_y) fy0 -= period_y;
+            while (fy0 < origin_y) fy0 += period_y;
+        }
+        if (periodic_z != 0) {
+            while (fz0 >= upper_z) fz0 -= period_z;
+            while (fz0 < origin_z) fz0 += period_z;
+        }
         const double hloc = patch_real(patch_of(xs[0], fy0, fz0, patch_real, n_patches), 3);
         double dt = -1.0;
         if (speed > 0.0) dt = hloc / speed;
@@ -211,7 +234,7 @@ void trace_trajectories_3d(
             const double gh = inverse_gamma(half, inv_c2);
             for (int d = 0; d < 3; ++d) y[d] = xs[d] + dt * gh * half[d];
             fields_3d(y[0], y[1], y[2], fxs, fys, fzs, patch_int, patch_real, n_patches, bn, has_b, origin_x, origin_y, origin_z,
-                      h, mirror_y, mirror_z, e, b);
+                      h, upper_y, upper_z, mirror_y, mirror_z, periodic_y, periodic_z, e, b);
             boris_half(half, e, b, tau, inv_c2, w);
             have = true;
         } else {
@@ -224,7 +247,7 @@ void trace_trajectories_3d(
             }
             for (int stage = 1; stage < 4; ++stage) {
                 fields_3d(q[0], q[1], q[2], fxs, fys, fzs, patch_int, patch_real, n_patches, bn, has_b, origin_x, origin_y,
-                          origin_z, h, mirror_y, mirror_z, ee, bb);
+                          origin_z, h, upper_y, upper_z, mirror_y, mirror_z, periodic_y, periodic_z, ee, bb);
                 lorentz(qmk, ee, bb, ku, inv_c2, g);
                 const double gk = inverse_gamma(ku, inv_c2);
                 const double weight = stage < 3 ? 2.0 : 1.0;
@@ -252,6 +275,14 @@ void trace_trajectories_3d(
         for (int d = 0; d < 3; ++d) mid[d] = 0.5 * (xs[d] + y[d]) + dt * (gv * vs[d] - gw * w[d]) / 8.0;
         if (mirror_y != 0 && mid[1] < origin_y) mid[1] = 2.0 * origin_y - mid[1];
         if (mirror_z != 0 && mid[2] < origin_z) mid[2] = 2.0 * origin_z - mid[2];
+        if (periodic_y != 0) {
+            while (mid[1] >= upper_y) mid[1] -= period_y;
+            while (mid[1] < origin_y) mid[1] += period_y;
+        }
+        if (periodic_z != 0) {
+            while (mid[2] >= upper_z) mid[2] -= period_z;
+            while (mid[2] < origin_z) mid[2] += period_z;
+        }
         const long long pp = patch_of(mid[0], mid[1], mid[2], patch_real, n_patches);
         const long long n[3] = {patch_int(pp, 0), patch_int(pp, 1), patch_int(pp, 2)};
         const double origin[3] = {patch_real(pp, 0), patch_real(pp, 1), patch_real(pp, 2)};
@@ -330,9 +361,19 @@ void trace_trajectories_3d(
                 const double s = before / (before - after);
                 const long long cc = counts(k, p);
                 if (cc < capacity) {
+                    double hy = xs[1] + s * (y[1] - xs[1]);
+                    double hz = xs[2] + s * (y[2] - xs[2]);
+                    if (periodic_y != 0) {
+                        while (hy >= upper_y) hy -= period_y;
+                        while (hy < origin_y) hy += period_y;
+                    }
+                    if (periodic_z != 0) {
+                        while (hz >= upper_z) hz -= period_z;
+                        while (hz < origin_z) hz += period_z;
+                    }
                     hits(k, p, cc, 0) = xp;
-                    hits(k, p, cc, 1) = xs[1] + s * (y[1] - xs[1]);
-                    hits(k, p, cc, 2) = xs[2] + s * (y[2] - xs[2]);
+                    hits(k, p, cc, 1) = hy;
+                    hits(k, p, cc, 2) = hz;
                     hits(k, p, cc, 3) = gv * vs[0] + s * (gw * w[0] - gv * vs[0]);
                     hits(k, p, cc, 4) = gv * vs[1] + s * (gw * w[1] - gv * vs[1]);
                     hits(k, p, cc, 5) = gv * vs[2] + s * (gw * w[2] - gv * vs[2]);
@@ -341,6 +382,14 @@ void trace_trajectories_3d(
                 }
                 counts(k, p) = cc + 1;
             }
+        }
+        if (periodic_y != 0) {
+            while (y[1] >= upper_y) y[1] -= period_y;
+            while (y[1] < origin_y) y[1] += period_y;
+        }
+        if (periodic_z != 0) {
+            while (y[2] >= upper_z) y[2] -= period_z;
+            while (y[2] < origin_z) y[2] += period_z;
         }
         for (int d = 0; d < 3; ++d) {
             xs[d] = y[d];
@@ -365,7 +414,8 @@ void trace_trajectories_3d(
             st = 0;
         } else if (px < origin_x) {
             st = 1;
-        } else if (py > upper_y || py < origin_y || pz > upper_z || pz < origin_z) {
+        } else if ((periodic_y == 0 && (py > upper_y || py < origin_y)) ||
+                   (periodic_z == 0 && (pz > upper_z || pz < origin_z))) {
             st = 2;
         } else {
             const long long i = min((long long)((px - origin_x) / h), nx - 2);

@@ -228,13 +228,13 @@ class BeamOptics(RunOutput):
         frame = "cylindrical" if self.mesh.cylindrical else "cartesian"
         if field_map.frame != frame:
             raise ValueError(
-                f"the field map {params.file} is in the {field_map.frame!r} frame; "
+                f"the field map {params.file or '(in memory)'} is in the {field_map.frame!r} frame; "
                 f"this grid needs {frame!r}"
             )
         three = self.config.grid.ndim == 3
         if ("z" in field_map.dims) != three and not (three and len(field_map.dims) < 3):
             raise ValueError(
-                f"the field map {params.file} is on {field_map.dims}; "
+                f"the field map {params.file or '(in memory)'} is on {field_map.dims}; "
                 f"this grid needs one on {'(x, y, z)' if three else '(x[, y])'}"
             )
         if three and field_map.components("electric"):
@@ -281,7 +281,11 @@ class BeamOptics(RunOutput):
             direction, side = face.split("_")
             bc = walls.get_bc(dir=direction, side=side)
             if bc.bc_type == "periodic":
-                raise ValueError("BeamOptics does not support periodic walls")
+                if direction == "x":
+                    raise ValueError("the x axis of BeamOptics cannot be periodic")
+                if face in self.config.symmetry_planes:
+                    raise ValueError(f"the symmetry plane {face} cannot be periodic")
+                continue
 
             def value(x, y, z, bc=bc):
                 return np.asarray(bc.evaluate(x=x, y=y, z=z, t=0.0 * x), dtype=float)
@@ -313,6 +317,14 @@ class BeamOptics(RunOutput):
             return None
         assert isinstance(mesh, IonOpticsMesh3D)
         x, y, z = mesh.nodes()
+        for axis, values in ((1, y), (2, z)):
+            if mesh.periodic[axis]:
+                lo, hi = mesh.origin[axis], mesh.upper[axis]
+                wrapped = lo + np.mod(values - lo, hi - lo)
+                if axis == 1:
+                    y = wrapped
+                else:
+                    z = wrapped
         b = np.zeros((3, *mesh.shape))
         if axial is not None:
             r = np.hypot(y, z)
@@ -445,6 +457,11 @@ class BeamOptics(RunOutput):
                 ],
                 faces=self._faces_3d(),
                 symmetry_planes=tuple(config.symmetry_planes),
+                periodic=(
+                    False,
+                    config.bcs_field.get_bc("y", "min").bc_type == "periodic",
+                    config.bcs_field.get_bc("z", "min").bc_type == "periodic",
+                ),
             )
             self.axial_magnetic_field = self._magnetic_field()
             self.field_map = self._field_map()

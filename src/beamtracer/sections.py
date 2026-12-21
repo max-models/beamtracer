@@ -363,19 +363,39 @@ class FaceProfile:
         )
 
 
+class Periodic:
+    """A periodic face: the axis wraps to the opposite face. It has no value."""
+
+    bc_type = "periodic"
+
+    def evaluate(self, *args: Any, **kwargs: Any) -> Any:
+        """Raise: a periodic face has no value to evaluate."""
+        raise ValueError("a periodic boundary condition has no value")
+
+    def to_dict(self) -> ConfigDict:
+        """Return the configuration-file form."""
+        return {"type": "periodic"}
+
+
 class FieldBoundaryCondition:
     """A Dirichlet (potential) or Neumann (normal derivative) condition on a face."""
 
     def __init__(
-        self, bc_type: FaceType, value: SymbolicSpaceFunction | FaceProfile
+        self, bc_type: FaceType, value: SymbolicSpaceFunction | FaceProfile | None
     ) -> None:
         """Store the type and the value."""
         if bc_type not in ("dirichlet", "neumann"):
             raise ValueError(
                 f"the beam tracer's faces are dirichlet or neumann, got {bc_type!r}"
             )
+        assert value is not None
         self._bc_type: FaceType = bc_type
         self._value = value
+
+    @staticmethod
+    def periodic() -> Periodic:
+        """Return a periodic face condition (allowed on a 3D grid's y and z axes)."""
+        return Periodic()
 
     @staticmethod
     def dirichlet(
@@ -439,12 +459,12 @@ class FieldBCs:
 
     def __init__(
         self,
-        x_lower: FieldBoundaryCondition,
-        x_upper: FieldBoundaryCondition,
-        y_lower: FieldBoundaryCondition,
-        y_upper: FieldBoundaryCondition,
-        z_lower: FieldBoundaryCondition | None = None,
-        z_upper: FieldBoundaryCondition | None = None,
+        x_lower: Any,
+        x_upper: Any,
+        y_lower: Any,
+        y_upper: Any,
+        z_lower: Any = None,
+        z_upper: Any = None,
     ) -> None:
         """Store the faces; the ``z`` ones only for a 3D grid (both or neither)."""
         self._bc = {
@@ -454,8 +474,20 @@ class FieldBCs:
         if (z_lower is None) != (z_upper is None):
             raise ValueError("give both z faces or neither")
         if z_lower is not None:
-            assert z_upper is not None
             self._bc["z"] = {"min": z_lower, "max": z_upper}
+        for axis, sides in self._bc.items():
+            lower, upper = sides["min"], sides["max"]
+            if isinstance(lower, Periodic) != isinstance(upper, Periodic):
+                raise ValueError(f"axis {axis} is periodic on both faces or neither")
+
+    @property
+    def periodic_axes(self) -> tuple[bool, ...]:
+        """Whether each axis is periodic (True for both faces of an axis)."""
+        return tuple(
+            isinstance(self._bc[axis]["min"], Periodic)
+            for axis in ("x", "y", "z")
+            if axis in self._bc
+        )
 
     @property
     def has_z(self) -> bool:
@@ -477,6 +509,9 @@ class FieldBCs:
         params: ConfigDict = {}
         for axis, sides in self._bc.items():
             lower = sides["min"]
+            if isinstance(lower, Periodic):
+                params[axis] = {"type": "periodic"}
+                continue
             entry: ConfigDict = {"type": lower.bc_type}
             for key, bc in sides.items():
                 side = bc.value.to_dict()
@@ -498,7 +533,7 @@ class FieldBCs:
 
             x: {type: dirichlet, min: 0 V, max: 5 kV}
         """
-        faces: dict[str, FieldBoundaryCondition] = {}
+        faces: dict[str, Any] = {}
         for axis in ("x", "y", "z"):
             if axis not in params:
                 if axis == "z":
@@ -506,6 +541,10 @@ class FieldBCs:
                 raise ValueError(f"field boundaries need the {axis!r} axis")
             item = params[axis]
             axis_type = item.get("type")
+            if axis_type == "periodic":
+                faces[f"{axis}_lower"] = Periodic()
+                faces[f"{axis}_upper"] = Periodic()
+                continue
             for key, name in (("min", "lower"), ("max", "upper")):
                 side = item[key]
                 if not isinstance(side, Mapping):
