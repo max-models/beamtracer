@@ -82,7 +82,11 @@ def test_a_union_is_one_electrode_with_the_potential_of_its_shapes() -> None:
     np.testing.assert_array_equal(union.mesh.fixed, separate.mesh.fixed)
     np.testing.assert_array_equal(union.mesh.fixed_value, separate.mesh.fixed_value)
     np.testing.assert_array_equal(union.mesh.distance, separate.mesh.distance)
-    np.testing.assert_array_equal(union.potential, separate.potential)
+    # one body or three bodies at the same potential: the linear solve can differ
+    # by a few ulps in the summation order
+    np.testing.assert_allclose(
+        union.potential, separate.potential, rtol=1.0e-12, atol=1.0e-12
+    )
 
 
 def test_hits_and_diagnostics_name_the_union_once() -> None:
