@@ -110,7 +110,7 @@ class IonOpticsMesh3D:
     def _bracket(
         self, index: tuple[np.ndarray, ...], solid: np.ndarray, axis: int, step: int
     ) -> np.ndarray:
-        """Bracket the surface between nodes and their solid neighbours in 8 steps.
+        """Bracket the surface between nodes and their solid neighbours in 16 steps.
 
         A bisection along the edge, vectorised: the result is in units of ``h / 65535`` and
         never zero.

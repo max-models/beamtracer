@@ -462,8 +462,10 @@ def test_the_periodic_seam_charge_density_is_combined_and_periodic() -> None:
     field = StaggeredElectricField3D(mesh, np.zeros(mesh.shape))
     tracer = BeamTracer3D(mesh, field, step_fraction=0.5)
     current = 1.0e-3
+    # place the particle at the upper y seam and the lower z seam so the deposit
+    # lands on the duplicated seam nodes
     particles = BeamParticles(
-        np.array([[0.2e-3], [1.3e-3], [1.4e-3]]),
+        np.array([[0.2e-3], [0.195], [-0.195]]),
         np.array([[1.0e5], [0.0], [0.0]]),
         np.array([-constants.e]),
         np.array([constants.m_p]),
@@ -472,6 +474,9 @@ def test_the_periodic_seam_charge_density_is_combined_and_periodic() -> None:
     )
     trace = tracer.trace(particles)
     rho = trace.charge_density
+    # the deposit actually touches both seams
+    assert np.max(np.abs(rho[:, 0, :])) > 0.0
+    assert np.max(np.abs(rho[:, :, 0])) > 0.0
     # the duplicate seam nodes repeat the first node
     np.testing.assert_allclose(rho[:, 0, :], rho[:, -1, :], rtol=0, atol=1e-30)
     np.testing.assert_allclose(rho[:, :, 0], rho[:, :, -1], rtol=0, atol=1e-30)
