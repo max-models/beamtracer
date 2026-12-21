@@ -4,6 +4,7 @@ description: Solve a self-consistent beam with beamtracer.
 ---
 
 First, ensure that `beamtracer` is [installed](/beamtracer/getting-started/installation/).
+The executed form of this quickstart is the [Minimal setup](/beamtracer/examples/setup/) notebook.
 
 ## A planar diode
 
