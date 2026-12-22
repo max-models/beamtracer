@@ -196,6 +196,43 @@ def test_products_follow_the_densities_where_the_neutral_is_born():
     )
 
 
+@pytest.mark.parametrize(
+    "order", [("+", "0", "-"), ("0", "+", "-"), ("2+", "-", "+", "0")]
+)
+def test_transitions_in_another_state_order_give_the_same_products(order):
+    def trace(**options):
+        beam = gaussian_beam(NUM, power=1.0, speed=SPEED, width=0.01, divergence=0.0)
+        assert beam.states == ("-", "0", "+")
+        duct = Duct(
+            [round_duct(0.2)],
+            port=LENGTH,
+            transitions=ChargeStateTransitions(TWO_TARGETS, **options),
+            gas={"A": 1e18, "B": 0.0},
+        )
+        return duct.trace(beam).reionized
+
+    default, permuted = trace(states=("-", "0", "+")), trace(states=order)
+    np.testing.assert_array_equal(permuted.state, default.state)
+    np.testing.assert_array_equal(permuted.position, default.position)
+    share = np.mean(permuted.state == permuted.states.index("+"))
+    assert share == pytest.approx(0.8, abs=binomial_tolerance(0.8, NUM // 3))
+
+
+@pytest.mark.parametrize(
+    "tables, states, message",
+    [
+        ({("0", "+"): 1e-19, ("0", "2+"): 1e-20}, ("-", "0", "+", "2+"), "'2\\+'"),
+        ({("-", "+"): 1e-19}, ("-", "+"), "no neutral state"),
+    ],
+)
+def test_transitions_that_do_not_fit_the_markers_are_refused(tables, states, message):
+    beam = gaussian_beam(10, power=1.0, speed=SPEED, width=0.01, divergence=0.0)
+    transitions = ChargeStateTransitions({"A": tables}, states=states)
+    duct = Duct([], port=LENGTH, transitions=transitions, gas={"A": 1e18})
+    with pytest.raises(ValueError, match=message):
+        duct.trace(beam)
+
+
 def test_a_target_of_zero_density_changes_nothing():
     alone = product_shares({"A": 1e18}, TWO_TARGETS)
     assert product_shares({"A": 1e18, "B": 0.0}, TWO_TARGETS) == alone

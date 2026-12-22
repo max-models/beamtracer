@@ -10,6 +10,9 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `Duct.trace` draws the product of a reionization with the channel rates
   `sum_t n_t sigma_t(0 -> j)`. It weighted each target by its total rate twice, which gave wrong
   shares of the products with two or more targets; one target is unchanged.
+- `Duct.trace` matches the states of the transitions and of the markers by name. Transitions that
+  list their states in another order than the markers gave swapped products or no reionization; a
+  product that is not a state of the markers is now a `ValueError`.
 
 ### Added
 

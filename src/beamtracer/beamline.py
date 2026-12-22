@@ -791,16 +791,30 @@ class Duct:
                 )
         self._rng = np.random.default_rng(self.seed)
 
-    def _loss(self, neutral: int) -> tuple[list[str], np.ndarray, np.ndarray]:
-        """The targets, their rates out of ``neutral`` and into each state ``(t, s)`` (m^2)."""
+    def _loss(self, states: Sequence[str]) -> tuple[list[str], np.ndarray, np.ndarray]:
+        """The targets, their rates out of ``"0"`` and into each of ``states`` ``(t, s)`` (m^2).
+
+        The states are matched by name: the transitions may list them in another order.
+        """
         targets = list(self._gas)
+        names = tuple(self.transitions.states)
+        if "0" not in names:
+            raise ValueError("the transitions have no neutral state '0'")
+        neutral = names.index("0")
         rates = np.zeros(len(targets))
-        products = np.zeros((len(targets), len(self.transitions.states)))
+        products = np.zeros((len(targets), len(states)))
         for k, target in enumerate(targets):
-            column = self.transitions.matrix(target)[:, neutral].copy()
+            column = self.transitions.matrix(target)[:, neutral]
             rates[k] = -column[neutral]
-            column[neutral] = 0.0
-            products[k] = column
+            for name, rate in zip(names, column, strict=True):
+                if name == "0" or rate == 0.0:
+                    continue
+                if name not in states:
+                    raise ValueError(
+                        f"the transitions make {name!r}, which is not a state of the "
+                        f"markers {tuple(states)}"
+                    )
+                products[k, states.index(name)] = rate
         return targets, rates, products
 
     def _optical_depth(self, start: float, rates: np.ndarray, targets: list[str]):
@@ -859,7 +873,7 @@ class Duct:
         born = np.full(num, np.inf)
         state = markers.state.copy()
         if self._gas and num:
-            targets, rates, products = self._loss(neutral)
+            targets, rates, products = self._loss(markers.states)
             nodes, tau = self._optical_depth(float(x0.min()), rates, targets)
             stretch = np.linalg.norm(markers.velocity, axis=0) / vx
             depth = self._rng.exponential(1.0, num) / stretch + np.interp(
