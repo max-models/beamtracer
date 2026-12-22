@@ -5,6 +5,12 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `Duct.trace` draws the product of a reionization with the channel rates
+  `sum_t n_t sigma_t(0 -> j)`. It weighted each target by its total rate twice, which gave wrong
+  shares of the products with two or more targets; one target is unchanged.
+
 ### Added
 
 - `BeamOpticsConfig.mirror_faces`: faces of a 2D grid (`"x_min"`, `"y_max"` and in planar
