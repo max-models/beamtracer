@@ -365,7 +365,8 @@ def test_cuda_version_agrees(
     expected = _call(kernel.host_kernel.kernel.python, args)
     result = [a.copy() if isinstance(a, np.ndarray) else a for a in args]
     result[CHARGE] = np.zeros_like(result[CHARGE][:1])  # the GPU deposits into one slab
-    emulate_cuda_kernel(kernel.cuda_kernel, *result, n_threads=args[0].shape[-1])
+    instance = kernel.cuda_kernel.instantiate(Real=np.float64)
+    emulate_cuda_kernel(instance, *result, n_threads=args[0].shape[-1])
     for i in OUTPUTS:
         np.testing.assert_allclose(result[i], expected[i], rtol=1e-12, atol=1e-12)
     np.testing.assert_allclose(

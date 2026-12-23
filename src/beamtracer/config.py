@@ -746,7 +746,9 @@ class BeamOpticsConfig:
     OpenMP threads) or ``"gpu"`` (its CUDA version on a CUDA GPU, through CuPy; one
     thread per trajectory, the arrays staying on the device; it needs the compiled
     tracer's conditions, and no magnetic or imposed field, charge changes or
-    fragmentation). ``refinement``
+    fragmentation). ``tracer_precision`` is ``"float32"`` (the GPU only, and its default:
+    consumer GPUs run float64 at 1/64 of the rate) or ``"float64"`` (the host's only one).
+    ``refinement``
     lists boxes solved and traced on finer cells (`RefinementParams`): the field on
     patchwork's composite mesh, each trajectory stepping and depositing on the finest box
     it is in; ``adaptive_refinement`` (`AdaptiveRefinementParams`) places such boxes
@@ -798,6 +800,7 @@ class BeamOpticsConfig:
     coarse_tolerance: float = unit_field("V", 0.0)
     field_backend: str = "lu"
     tracer_device: str = "cpu"
+    tracer_precision: str | None = None
     refinement: list[RefinementParams] = field(default_factory=list)
     adaptive_refinement: AdaptiveRefinementParams | None = None
     symmetry_plane: bool = False
@@ -979,6 +982,13 @@ class BeamOpticsConfig:
             raise ValueError(
                 f"tracer_device must be 'cpu' or 'gpu', got {self.tracer_device!r}"
             )
+        if self.tracer_precision not in (None, "float32", "float64"):
+            raise ValueError(
+                "tracer_precision must be 'float32' or 'float64', got "
+                f"{self.tracer_precision!r}"
+            )
+        if self.tracer_precision == "float32" and self.tracer_device != "gpu":
+            raise ValueError("tracer_precision='float32' needs tracer_device='gpu'")
         if self.symmetry_plane and self.grid.coordinates == "cylindrical":
             raise ValueError("symmetry_plane needs a planar (cartesian) grid")
         self.symmetry_planes = list(self.symmetry_planes)
