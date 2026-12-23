@@ -24,13 +24,15 @@ from cunumpy.kernels import metal_available
 __all__ = ["KERNELS", "KERNEL_NAMES", "METAL_KERNEL_NAMES", "metal_kernel"]
 
 #: The kernels, by name: the staggered electric field at points, the space-charge
-#: deposit along the trajectories and the whole trace of the trajectories
+#: deposit along the trajectories, the whole trace of the trajectories and the sum of the
+#: threads' charge grids
 #: (`beamtracer.solver`).
 KERNEL_NAMES = (
     "staggered_field_2d",
     "deposit_trajectories_2d",
     "trace_trajectories_2d",
     "trace_trajectories_3d",
+    "sum_slabs",
 )
 
 _PACKAGE = __name__.rpartition(".")[0]

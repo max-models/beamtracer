@@ -310,7 +310,13 @@ def vlasov_iterate(
         else None
     )
     own_field: np.ndarray | None = None
-    poisson = IonOpticsPoisson(mesh, backend=field_backend, comm=comm, refinement=boxes)
+    poisson = IonOpticsPoisson(
+        mesh,
+        backend=field_backend,
+        comm=comm,
+        refinement=boxes,
+        threads=tracer.threads,
+    )
     layout = poisson.layout
     restart = False
     rho = np.zeros(layout.size)
@@ -339,7 +345,11 @@ def vlasov_iterate(
                 old_layout, old_potential = layout, potential
                 boxes = new_boxes
                 poisson = IonOpticsPoisson(
-                    mesh, backend=field_backend, comm=comm, refinement=boxes
+                    mesh,
+                    backend=field_backend,
+                    comm=comm,
+                    refinement=boxes,
+                    threads=tracer.threads,
                 )
                 layout = poisson.layout
                 potential = sample(old_layout, old_potential, poisson.coordinates)

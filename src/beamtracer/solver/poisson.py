@@ -37,6 +37,7 @@ from scipy.constants import epsilon_0
 from beamtracer._profiling import PROFILE_TAGS
 from beamtracer.solver.mesh import IonOpticsMesh
 from beamtracer.solver.mesh3d import FACES_3D, IonOpticsMesh3D
+from beamtracer.solver.parallel import one_blas_thread
 from beamtracer.solver.refinement import Layout, Refinement, layout_of, patches_of
 from beamtracer.solver.refinement3d import Layout3D, layout_of_3d, patches_of_3d
 
@@ -153,8 +154,11 @@ _FACES = {
 }
 
 
-def _patchwork_backend(backend: str) -> Any:
-    """Patchwork's backend for a name: ``"multigrid"`` smooths by Gauss--Seidel (compiled)."""
+def _patchwork_backend(backend: str, threads: int | None = None) -> Any:
+    """Patchwork's backend for a name: ``"multigrid"`` smooths by Gauss--Seidel (compiled).
+
+    On ``threads`` OpenMP threads (``None``: patchwork's own choice).
+    """
     if backend == "multigrid":
         from patchwork import MultigridBackend
 
@@ -162,6 +166,7 @@ def _patchwork_backend(backend: str) -> Any:
             smoother="gauss-seidel",
             smoothing_steps=1,
             coarsest_unknowns=COARSEST_UNKNOWNS,
+            num_threads=threads,
         )
     return backend
 
@@ -182,6 +187,7 @@ class _Field:
         backend: str,
         comm: Any = None,
         refinement: Sequence[Refinement] = (),
+        threads: int | None = None,
     ) -> None:
         from patchwork import (
             AMRHierarchy,
@@ -322,7 +328,7 @@ class _Field:
             hierarchy,
             faces=faces,
             embedded=bodies,
-            backend=_patchwork_backend(backend),
+            backend=_patchwork_backend(backend, threads),
             metric="cylindrical" if cylindrical else "cartesian",
             min_fraction=1.0e-3,
         )
@@ -355,6 +361,7 @@ class _Field3D:
         backend: str,
         comm: Any = None,
         refinement: Sequence[Refinement] = (),
+        threads: int | None = None,
     ) -> None:
         from patchwork import (
             AMRHierarchy,
@@ -477,7 +484,7 @@ class _Field3D:
             hierarchy,
             faces=faces,
             embedded=bodies,
-            backend=_patchwork_backend(backend),
+            backend=_patchwork_backend(backend, threads),
             min_fraction=1.0e-3,
         )
         nodes = self.solver.nodes
@@ -562,12 +569,14 @@ class IonOpticsPoisson:
         backend: str = "lu",
         comm: Any = None,
         refinement: Sequence[Refinement] = (),
+        threads: int | None = None,
     ) -> None:
         """Prepare the solver for ``mesh``.
 
         With ``reuse_jacobian`` Newton's method keeps its factorised Jacobian from step to
         step and from solve to solve (a chord method), refactorising it when an update
-        does not halve; otherwise every step factorises its own.
+        does not halve; otherwise every step factorises its own. ``threads`` are the
+        OpenMP threads of ``"multigrid"`` (``None``: patchwork's own choice).
         """
         self.mesh = mesh
         self.reuse_jacobian = bool(reuse_jacobian)
@@ -575,6 +584,7 @@ class IonOpticsPoisson:
         #: The communicator the solve is distributed over (``"petsc"``), or None.
         self.comm = comm
         self.refinement = tuple(refinement)
+        self.threads = threads
         self._fields: dict[object, _Field | _Field3D] = {}
         self.newton_iterations = 0
         #: The Jacobian factorisations of the last solve.
@@ -602,6 +612,7 @@ class IonOpticsPoisson:
                     self.backend,
                     self.comm,
                     self.refinement,
+                    self.threads,
                 )
             else:
                 self._fields[key] = _Field(
@@ -611,6 +622,7 @@ class IonOpticsPoisson:
                     self.backend,
                     self.comm,
                     self.refinement,
+                    self.threads,
                 )
         return self._fields[key]
 
@@ -797,40 +809,17 @@ class IonOpticsPoisson:
         )
         return delta if info == 0 else None
 
-    @method(
-        equations={
-            "residual": r"R(u) = A u - b + s\, a\, e^{-s (u - U_p) / T}, \qquad a = \frac{\rho_0 h^2}{\varepsilon_0}",
-            "newton": r"\left(A - \operatorname{diag}\frac{a\, e^{-s (u - U_p) / T}}{T}\right) \delta u = -R(u), \qquad u \leftarrow u + \delta u",
-            "stop": r"\max |\delta u| < 10^{-6} \max\left(\operatorname{ptp}(\phi_\text{fixed}),\ T,\ 1\ \mathrm{V}\right)",
-        },
-        assumptions=(
-            r"$s = \pm 1$ the sign of the Boltzmann species; the exponent capped at 50 to keep a bad first guess finite",
-            r"started from the vacuum solution or the previous potential; undamped, at most 100 steps, the last iterate returned without a warning",
-            r"with `reuse_jacobian` (the default) a chord method: the factorised Jacobian is kept across steps and solves and refactorised when $\max|\delta u|$ does not halve from one step to the next, so a step it stops on contracts by at least 2 and the error is at most the last update; it stops at a tenth of the tolerance",
-            r"without a plasma species one linear solve; an initial plasma region is held at $U_p$ as extra fixed nodes",
-        ),
-        components=("beamtracer.solver.poisson.IonOpticsPoisson",),
-    )
-    @scope_profiler.profile("beamtracer.field_solve", tags=PROFILE_TAGS)
-    def solve(
+    def _solve(
         self,
-        rho: np.ndarray | None = None,
-        *,
-        plasma: BoltzmannElectrons | BoltzmannIons | None = None,
-        fixed_region: np.ndarray | Callable | None = None,
-        fixed_potential: float = 0.0,
-        initial: np.ndarray | None = None,
-        tolerance: float = 1.0e-6,
-        max_newton: int = 100,
+        rho: np.ndarray | None,
+        plasma: BoltzmannElectrons | BoltzmannIons | None,
+        fixed_region: np.ndarray | Callable | None,
+        fixed_potential: float,
+        initial: np.ndarray | None,
+        tolerance: float,
+        max_newton: int,
     ) -> np.ndarray:
-        """Return the potential for the charge density ``rho`` [C/m^3].
-
-        ``rho``, ``initial`` and the result are ``(nx, ny)`` arrays of the mesh's nodes, or
-        arrays over the composite nodes of `layout` (with refinement they must be). With
-        ``plasma``, Newton's method starts from ``initial`` (default: the vacuum solution)
-        and stops when the largest update is below ``tolerance`` times the largest
-        potential difference in the mesh.
-        """
+        """Solve as `solve` says (without its limit on the BLAS threads)."""
         region: Any = (
             fixed_region
             if fixed_region is None or callable(fixed_region)
@@ -937,3 +926,48 @@ class IonOpticsPoisson:
         self.factorisations = factorisations
         self.krylov_steps = krylov
         return layout.on_base(phi) if on_mesh else phi
+
+    @method(
+        equations={
+            "residual": r"R(u) = A u - b + s\, a\, e^{-s (u - U_p) / T}, \qquad a = \frac{\rho_0 h^2}{\varepsilon_0}",
+            "newton": r"\left(A - \operatorname{diag}\frac{a\, e^{-s (u - U_p) / T}}{T}\right) \delta u = -R(u), \qquad u \leftarrow u + \delta u",
+            "stop": r"\max |\delta u| < 10^{-6} \max\left(\operatorname{ptp}(\phi_\text{fixed}),\ T,\ 1\ \mathrm{V}\right)",
+        },
+        assumptions=(
+            r"$s = \pm 1$ the sign of the Boltzmann species; the exponent capped at 50 to keep a bad first guess finite",
+            r"started from the vacuum solution or the previous potential; undamped, at most 100 steps, the last iterate returned without a warning",
+            r"with `reuse_jacobian` (the default) a chord method: the factorised Jacobian is kept across steps and solves and refactorised when $\max|\delta u|$ does not halve from one step to the next, so a step it stops on contracts by at least 2 and the error is at most the last update; it stops at a tenth of the tolerance",
+            r"without a plasma species one linear solve; an initial plasma region is held at $U_p$ as extra fixed nodes",
+        ),
+        components=("beamtracer.solver.poisson.IonOpticsPoisson",),
+    )
+    @scope_profiler.profile("beamtracer.field_solve", tags=PROFILE_TAGS)
+    def solve(
+        self,
+        rho: np.ndarray | None = None,
+        *,
+        plasma: BoltzmannElectrons | BoltzmannIons | None = None,
+        fixed_region: np.ndarray | Callable | None = None,
+        fixed_potential: float = 0.0,
+        initial: np.ndarray | None = None,
+        tolerance: float = 1.0e-6,
+        max_newton: int = 100,
+    ) -> np.ndarray:
+        """Return the potential for the charge density ``rho`` [C/m^3].
+
+        ``rho``, ``initial`` and the result are ``(nx, ny)`` arrays of the mesh's nodes, or
+        arrays over the composite nodes of `layout` (with refinement they must be). With
+        ``plasma``, Newton's method starts from ``initial`` (default: the vacuum solution)
+        and stops when the largest update is below ``tolerance`` times the largest
+        potential difference in the mesh.
+        """
+        with one_blas_thread():
+            return self._solve(
+                rho,
+                plasma,
+                fixed_region,
+                fixed_potential,
+                initial,
+                tolerance,
+                max_newton,
+            )

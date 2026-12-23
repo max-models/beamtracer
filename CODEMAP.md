@@ -33,6 +33,7 @@ src/beamtracer/
     refinement.py, refinement3d.py   refined boxes: patches, composite layout, patched E
     adaptive.py                  places refined boxes where the field changes fastest
     device.py                    the device of a compiled trace: the host (Pyccel) or a GPU (CuPy)
+    parallel.py                  the shares of OpenMP threads and MPI ranks, thread counts
     tracer.py                    BeamTracer (2D): beams, NumPy and compiled tracing, deposit
     tracer3d.py                  BeamTracer3D: 3D tracing (kernel only)
     vlasov.py                    vlasov_iterate: solve, trace, deposit, mix, repeat
@@ -46,6 +47,7 @@ src/beamtracer/
     deposit_trajectories_2d/     space-charge deposit (Pyccel, NumPy, CUDA, Metal)
     trace_trajectories_2d/       whole 2D trace in one call (Pyccel, CUDA)
     trace_trajectories_3d/       whole 3D trace in one call (Pyccel, CUDA)
+    sum_slabs/                   the threads' charge grids added up (Pyccel, NumPy, CUDA)
   optimization/
     design.py                    Parameter, Design, Evaluation, Problem
     search.py                    optimize (differential evolution), scan, recheck, Result
@@ -145,8 +147,10 @@ for NumPy arrays. The solver passes NumPy arrays, so a normal run uses the host 
 the CUDA and Metal versions are checked against them in `tests/unit/test_kernels.py`. The
 Pyccel kernels import mpiparticles' Pyccel Boris blocks.
 
-**MPI.** `BeamOptics` uses `maybempi.MPI.COMM_WORLD`. Each rank traces every `size`-th
-trajectory (`_particles`), the charge (and current) densities are summed with `Allreduce`
+**MPI.** `BeamOptics` uses `maybempi.MPI.COMM_WORLD`. Each rank traces a share of
+the trajectories (`_share`): dealt at random first (`solver/parallel.py: deal_shuffled`), then
+by the steps each took in the last trace (`deal_by_cost`), so the ranks finish together; the
+threads of a rank share its trajectories the same way (`trace_order`). The charge (and current) densities are summed with `Allreduce`
 (`tracer.reduce = self._allreduce`), and every rank solves the whole field, except with
 `field_backend="petsc"` where the ranks share it. After the run `_gather_results` gives
 every rank all plane crossings, statuses and trajectories. No GPU path in the solver.
@@ -182,6 +186,8 @@ designs from the `Record` and the others serially or in a `WorkerPool`.
   acceleration`, `_rk4`, `_boris`, `_kick`; compiled: `kernels/trace_trajectories_2d/trace_trajectories_2d_pyccel.py`.
 - Why a run is not using the compiled tracer -> `solver/tracer.py: BeamTracer._use_compiled`.
 - Why a trace is on the GPU, or not -> `solver/device.py: gpu_available`, `tracer.device`.
+- The sharing of the work, the threads per rank, BLAS threads -> `solver/parallel.py`;
+  measured with `benchmarks/scaling.py`.
 - Space-charge deposit -> `solver/tracer.py: _deposit`, `kernels/deposit_trajectories_2d/`.
 - Beam sampling at the emitter -> `solver/tracer.py: beam_with_energy`, `_gaussian_samples`;
   3D `solver/tracer3d.py: beam_on_surface`; `model.py: _particles`.
@@ -259,7 +265,8 @@ designs from the `Record` and the others serially or in a `WorkerPool`.
   magnitude the NumPy one (`benchmarks/tracer_speed.py` times the three).
 - Kernels compile on first host call into `BEAMTRACER_KERNEL_CACHE` (default
   `~/.cache/beamtracer/kernels`); `BEAMTRACER_OPENMP=0` builds serial; `OMP_NUM_THREADS`
-  sets the threads of the compiled tracer. Metal kernels compute in float32.
+  sets the threads of the compiled tracer and the multigrid cycle of each rank (default: the
+  cores, divided among the ranks of a node). Metal kernels compute in float32.
 - Charge changes and fragmentation do not combine (`BeamTracer.__init__` raises).
 - Searches with `workers > 1` pickle the problem: its build and evaluation functions must be
   importable module-level functions, not defined in a notebook or `__main__`.

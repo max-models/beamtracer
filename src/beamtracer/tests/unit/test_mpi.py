@@ -92,3 +92,52 @@ def test_two_ranks_give_the_serial_beam(case, backend, tolerance) -> None:
         assert result["stats"] == serial.stats
         lookup = serial.tracer._lookup
         assert result["lookup"] == (-1 if lookup is None else lookup[1].size)
+
+
+SHARES = """
+import json, os
+import numpy as np
+from maybempi import MPI
+from beamtracer import BeamOptics
+from beamtracer.solver.parallel import num_threads, usable_cores
+from beamtracer.tests.unit.test_beam_optics import _extraction
+
+comm = MPI.COMM_WORLD
+model = BeamOptics(_extraction(1.0).replace(iterations=4))
+first = []
+
+def note(iteration, state):
+    first.append(model._dealt[1].copy())
+
+model.run(callback=note)
+beam, _ = model._beam(False)
+owned = comm.allgather(model._dealt[1])
+steps = comm.allgather(int(model.tracer.last_steps.sum()))
+os.environ.pop("OMP_NUM_THREADS")
+threads = comm.allgather(num_threads(comm))
+cores = usable_cores()
+if comm.Get_rank() == 0:
+    print(json.dumps({"owned": sorted(int(k) for o in owned for k in o),
+                      "n": len(beam), "steps": steps, "threads": threads, "cores": cores,
+                      "redealt": not np.array_equal(first[0], first[-1])}))
+"""
+
+
+def test_the_ranks_share_the_steps_and_the_cores() -> None:
+    """Dealt out again by the last trace's steps; unbound ranks divide the cores."""
+    env = {
+        **os.environ,
+        "OMP_NUM_THREADS": "1",
+        "OMPI_ALLOW_RUN_AS_ROOT": "1",
+        "OMPI_ALLOW_RUN_AS_ROOT_CONFIRM": "1",
+    }
+    done = subprocess.run(
+        ["mpirun", "--oversubscribe", "--bind-to", "none", "-n", "2", sys.executable, "-c", SHARES],
+        capture_output=True, text=True, env=env, timeout=900, check=False,
+    )  # fmt: skip
+    assert done.returncode == 0, done.stderr[-2000:]
+    result = json.loads(done.stdout.strip().splitlines()[-1])
+    assert result["owned"] == list(range(result["n"]))
+    assert result["redealt"]
+    assert max(result["steps"]) < 1.03 * sum(result["steps"]) / 2
+    assert result["threads"] == [max(1, result["cores"] // 2)] * 2
