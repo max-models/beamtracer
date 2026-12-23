@@ -1,4 +1,4 @@
-"""The ``staggered_field_2d`` and ``deposit_trajectories_2d`` kernels.
+"""The ``staggered_field_2d``, ``deposit_trajectories_2d`` and ``sum_slabs`` kernels.
 
 Their Pyccel (or Python), NumPy and CUDA versions against each other; the CUDA version runs
 on the CPU through cunumpy's emulator (skipped without a C++ compiler). The Metal versions
@@ -9,15 +9,17 @@ agree to about 1e-5 of the largest value (skipped without MLX and a Metal GPU).
 from __future__ import annotations
 
 import importlib
+from pathlib import Path
 
 import numpy as np
 import pytest
 from cunumpy.kernel_testing import emulate_cuda_kernel, emulation_compiler
 from cunumpy.kernels import metal_available
 
+from beamtracer.kernels import catalog
 from beamtracer.kernels.catalog import KERNEL_NAMES, KERNELS
 
-NAMES = ("staggered_field_2d", "deposit_trajectories_2d")
+NAMES = ("staggered_field_2d", "deposit_trajectories_2d", "sum_slabs")
 METAL = pytest.mark.skipif(
     not metal_available(), reason="MLX with a Metal GPU is not available"
 )
@@ -33,6 +35,9 @@ def _cases(name, rng):
         px = rng.uniform(-0.3, 0.3 + 8 * 0.1, n)
         py = rng.uniform(-0.3, 0.3 + 6 * 0.1, n)
         return [px, py, fx, fy, 0.0, 0.0, 0.1, np.zeros(n), np.zeros(n)], (7, 8)
+    if name == "sum_slabs":
+        # more nodes than one block of the Pyccel version, and not a whole number of them
+        return [rng.normal(size=(5, 5000)), 3, np.full(5000, np.nan)], (2,)
     nx, ny = 9, 7
     px = rng.uniform(-0.2, 1.0, n)
     py = rng.uniform(-0.1, 0.8, n)
@@ -54,6 +59,23 @@ def test_the_catalog_has_every_kernel():
         "trace_trajectories_3d",
     }
     assert all(KERNELS[name] is not None for name in KERNEL_NAMES)
+
+
+def test_every_kernel_has_a_cuda_version():
+    folder = Path(catalog.__file__).parent
+    on_disk = {path.parent.name for path in folder.glob("*/*_pyccel.py")}
+    assert on_disk == set(KERNEL_NAMES)
+    assert [name for name in KERNEL_NAMES if not KERNELS[name].has_cuda] == []
+
+
+@pytest.mark.parametrize("threads", [1, 2, 7])
+def test_the_sum_of_the_slabs_does_not_depend_on_the_threads(threads):
+    slabs = np.random.default_rng(1).normal(size=(4, 6001))
+    expected, total = np.zeros(6001), np.zeros(6001)
+    KERNELS["sum_slabs"](slabs, 1, expected)
+    KERNELS["sum_slabs"](slabs, threads, total)
+    np.testing.assert_array_equal(total, expected)
+    np.testing.assert_allclose(total, slabs.sum(axis=0), rtol=1e-12, atol=1e-13)
 
 
 @pytest.mark.parametrize("name", NAMES)

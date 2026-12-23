@@ -19,6 +19,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Tutorial "Beam transport": `BeamOptics` run directly with `SpaceChargeCompensation`, `Solenoid`,
   `AxialField`, `ChargeChangingParams`, one round of `NeutralizerChannel`'s coupling and a potential
   given as an expression, each checked against a formula.
+- `benchmarks/scaling.py`: strong scaling of a run, its traces and its field solves over
+  OpenMP threads or MPI ranks.
+- The `sum_slabs` kernel (Pyccel, NumPy, CUDA) adds up the threads' charge grids on all
+  threads. Every kernel has a CUDA version, which a test checks.
 - `BeamOpticsConfig.mirror_faces`: faces of a 2D grid (`"x_min"`, `"y_max"` and in planar
   geometry `"y_min"`) that mirror the trajectories back instead of ending them, such as the
   plane halfway to the next aperture; reflected in the compiled tracer's kernels (Pyccel and
@@ -26,6 +30,19 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- With `field_backend="multigrid"` the MPI ranks share the field solve (patchwork's
+  `DistributedMultigridBackend`) instead of each solving the whole field: `extraction3d` with
+  420 000 nodes and ten iterations takes 6.4 s on 4 ranks and 21.3 s on one.
+- The trajectories are shared among threads and MPI ranks by the steps each took in the last
+  trace (at random in the first one) instead of round robin, and the electrode lookup runs on
+  all threads: `plasma2d` with 400 000 trajectories on 4 ranks traces with an efficiency of
+  1.00 instead of 0.86, on 4 threads 0.92 instead of 0.82.
+- The field solve runs BLAS on one thread: its threads took the cores of the multigrid cycle,
+  so a 3D solve was slower on 4 cores than on 1 (`extraction3d` with 420 000 nodes, two
+  iterations: 9.0 s instead of 19.1 on 4 threads).
+- Without `OMP_NUM_THREADS` the MPI ranks of a node divide its cores instead of each starting
+  a thread on every core.
+- The beam is seeded once per run, not in every iteration (with an emission law: as before).
 - `BeamOptics` is a `plasma_data.RunOutput`: `keys`, `_read`, `evaluate`, `scalars`,
   `dataset` and `to_netcdf` read and write the solved potential and charge density in
   plasma-data's output format (`max-models-output-1.0`), with the frame and provenance
