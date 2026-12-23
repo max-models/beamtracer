@@ -89,10 +89,15 @@ alternating runs, which vary by 20% with the laptop's power limit):
 |---|---|---|---|---|
 | `vlasov2d` | 100 000 | 90 ms | 10 ms | 8.8x |
 | `vlasov2d` | 1 000 000 | 895 ms | 86 ms | 10.4x |
-| `extraction3d` | 200 000 | 77 ms | 14 ms | 5.3x |
+| `extraction3d` | 200 000 | 82 ms | 4.9 ms | 17x |
 
 A beam stays on the GPU between the iterations that trace it, its arrays on the host made
-read-only. `benchmarks/tracer_speed.py` times all the paths on the IBSimu cases.
+read-only. In 3D the later traces also run the trajectories in the order of their lengths in
+the first one, so that the threads of a group end together. The 3D kernel tests the hits on
+cuboids, spheres, cylinders, tubes, cones and unions of them itself. If any electrode has
+another shape (an `aperture3d`), the trace stops at the electrode surfaces, tests those
+trajectories on the host and starts again, about eight times a trace in `extraction3d`, which
+took 14 ms that way. `benchmarks/tracer_speed.py` times all the paths on the IBSimu cases.
 
 ## Threads and ranks
 

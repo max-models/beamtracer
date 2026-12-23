@@ -7,14 +7,22 @@ also run on it.
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import fields, replace
 
 import numpy as np
 import pytest
 from cunumpy.kernel_testing import emulation_compiler, run_in_fake_cupy_subprocess
 
-from beamtracer import BeamOptics, BeamOpticsConfig, RefinementParams, Solenoid
+from beamtracer import (
+    BeamOptics,
+    BeamOpticsConfig,
+    ObjectParams,
+    RefinementParams,
+    ShapeParams,
+    Solenoid,
+)
 from beamtracer.solver.device import (
+    BeamStart,
     KeptStart,
     TraceUnits,
     gpu_available,
@@ -32,6 +40,36 @@ from beamtracer.tests.unit.test_symmetry_plane import _lens
 def _light(config: BeamOpticsConfig) -> BeamOpticsConfig:
     """The beam with the electron's mass: at 3 to 14 keV its gamma is 1.006 to 1.03."""
     return config.replace(beams=[replace(b, mass=5.4858e-4) for b in config.beams])
+
+
+def _solids(aperture: bool = False) -> BeamOpticsConfig:
+    """Oblique, overlapping and joined electrodes, which the kernel can test itself.
+
+    With ``aperture`` one more that it cannot: the trace pauses at every surface.
+    """
+
+    def electrode(kind: str, **geometry) -> ObjectParams:
+        return ObjectParams(kind, "dirichlet", -500.0, **geometry)
+
+    objects = {
+        "cone": electrode("cone", start=(0.02, 0.0035, 0.0), end=(0.035, 0.005, 0.002), start_radius=0.0005, end_radius=0.004),
+        "ball": electrode("sphere", midpoint=(0.035, 0.004, 0.0), radius=0.0036),
+        "ring": electrode("tube", start=(0.05, 0.0, 0.0), end=(0.056, 0.0005, 0.0), inner_radius=0.0016, outer_radius=0.006),
+        "cross": ObjectParams.union(
+            [
+                ShapeParams("cylinder", start=(0.07, -0.0013, -0.02), end=(0.07, -0.0008, 0.02), radius=0.0006),
+                ShapeParams("cuboid", midpoint=(0.0702, 0.0, 0.0013), side_lengths=(0.003, 0.03, 0.0007)),
+            ],
+            -500.0,
+        ),
+    }  # fmt: skip
+    if aperture:
+        objects["plate"] = electrode(
+            "aperture3d", axis="x", center_coords=(0.0, 0.0),
+            vertices=((0.08, 0.0009), (0.083, 0.0012)),
+            lower_bound=(0.08, -0.01, -0.01), upper_bound=(0.083, 0.01, 0.01),
+        )  # fmt: skip
+    return _quadrupole(quarter=False).replace(objects=objects)
 
 
 CASES = {
@@ -53,8 +91,37 @@ CASES = {
     "magnetic quadrupole": lambda: _quadrupole(quarter=False).replace(
         solenoids=[Solenoid(centre=0.05, length=0.03, radius=0.02, peak=0.4)]
     ),
+    "solids": lambda: _solids(),
+    "solids and an aperture": lambda: _solids(aperture=True),
     "self field": lambda: _quadrupole(quarter=True).replace(self_magnetic_field=True),
 }
+
+
+class _Counted:
+    """A kernel that counts its launches."""
+
+    def __init__(self, kernel) -> None:
+        self.kernel, self.launches = kernel, 0
+
+    def __call__(self, *args) -> None:
+        self.launches += 1
+        self.kernel(*args)
+
+    def __getattr__(self, name):
+        return getattr(self.kernel, name)
+
+
+def _check_launches(model: BeamOptics, one: bool) -> None:
+    """A trace whose kernel can test the electrodes is one launch, others are more."""
+    from beamtracer.solver import tracer3d
+
+    kernel = tracer3d.trace_trajectories_3d
+    counted = tracer3d.trace_trajectories_3d = _Counted(kernel)
+    try:
+        model.tracer.trace(model._particles(update=False)[0])
+    finally:
+        tracer3d.trace_trajectories_3d = kernel
+    assert counted.launches == 1 if one else counted.launches > 1
 
 
 def check(name: str, precision: str | None = None) -> None:
@@ -67,6 +134,9 @@ def check(name: str, precision: str | None = None) -> None:
     a, b = host.state.trace, gpu.state.trace
     # float32 keeps the beam to about 1e-5 of its size, float64 to rounding
     rtol = 1e-10 if precision == "float64" else 1e-4
+    if "solids" in name:
+        assert set(np.unique(a.electrode)) == set(range(-1, len(config.objects)))
+        _check_launches(gpu, one="aperture" not in name)
     np.testing.assert_array_equal(a.status, b.status)
     np.testing.assert_array_equal(a.electrode, b.electrode)
     assert a.steps == b.steps
@@ -109,7 +179,7 @@ def emulate(name: str, precision: str | None) -> None:
 @pytest.mark.parametrize(
     ("name", "precision"),
     [(name, None) for name in CASES]
-    + [(name, "float64") for name in ("planar", "cylindrical", "self field")],
+    + [(name, "float64") for name in ("planar", "cylindrical", "self field", "solids")],
 )
 def test_the_emulated_gpu_path_agrees_with_the_host_tracer(name, precision) -> None:
     run_in_fake_cupy_subprocess(
@@ -155,6 +225,22 @@ def test_a_start_off_the_mesh_is_left_to_the_exact_test() -> None:
     found, cut = start_electrodes(index, cells, subcells, 4)
     np.testing.assert_array_equal(found, [5, -1, -1])
     np.testing.assert_array_equal(cut, [1])
+
+
+def test_the_trajectories_of_a_kept_beam_are_ordered_once_by_their_steps() -> None:
+    beam = BeamOptics(_planar())._particles(update=False)[0]
+    start = BeamStart(**dict.fromkeys(f.name for f in fields(BeamStart)))
+    start = replace(start, active=np.array([0, 2, 3, 4]))
+    kept = KeptStart()
+    kept.order(np.arange(5))  # nothing kept yet
+    kept.get(beam, (), lambda: start)
+    kept.order(np.array([7, 99, 1, 9, 3]))
+    np.testing.assert_array_equal(kept.get(beam, (), None).active, [3, 0, 4, 2])
+    kept.order(np.arange(5))
+    np.testing.assert_array_equal(kept.get(beam, (), None).active, [3, 0, 4, 2])
+    kept.get(beam, (1,), lambda: start)  # another start is ordered anew
+    kept.order(np.arange(5))
+    np.testing.assert_array_equal(kept.get(beam, (1,), None).active, [4, 3, 2, 0])
 
 
 def test_a_beam_is_moved_to_the_device_once_and_not_changed_in_place() -> None:
