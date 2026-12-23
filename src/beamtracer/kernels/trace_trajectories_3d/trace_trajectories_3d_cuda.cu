@@ -6,6 +6,10 @@
 // u = gamma v, the force is q/m (E + u x B / gamma) and the positions move with u / gamma;
 // the Boris half steps are mpiparticles_relativistic_boris (mpiparticles/kernels/boris.cuh).
 //
+// With n_solids > 0 the rows of solids are the records of the electrodes
+// (simgeometry/kernels/solid_records.cuh), row r of electrode solid_electrode(r): they decide
+// the end points in sub-cells cut by a surface, and no trajectory returns with status -2.
+//
 // A template over Real, the type of the arithmetic, the field and the charge (float or double,
 // deduced from the arrays); x and v stay double. The float instance needs its arguments in cell
 // units (beamtracer.solver.device.TraceUnits): SI values can overflow it. No double operation
@@ -15,6 +19,7 @@
 #include "cunumpy/array_view.cuh"
 #include "cunumpy/atomic.cuh"
 #include "mpiparticles/kernels/boris.cuh"
+#include "simgeometry/kernels/solid_records.cuh"
 
 // x + d of a step. The float one is a compensated sum: low carries what the rounding of the
 // position drops into the next step, so that hundreds of steps do not add up their
@@ -201,7 +206,10 @@ void trace_trajectories_3d(
     Array2D<Real> current,
     Real inv_c2,
     long long periodic_y,
-    long long periodic_z
+    long long periodic_z,
+    Array2D<Real> solids,
+    Array1D<long long> solid_electrode,
+    long long n_solids
 ) {
     const long long m = blockDim.x * (long long)blockIdx.x + threadIdx.x;
     if (m >= active.shape[0]) return;
@@ -464,8 +472,14 @@ void trace_trajectories_3d(
                 if (en >= 0) {
                     st = 3;
                     electrode(k) = en;
-                } else if (en == -2) {
+                } else if (en == -2 && n_solids == 0) {
                     st = -2;
+                } else if (en == -2) {
+                    const long long row = simgeometry_containing_record(solids, n_solids, px, py, pz);
+                    if (row >= 0) {
+                        st = 3;
+                        electrode(k) = solid_electrode(row);
+                    }
                 }
             }
         }

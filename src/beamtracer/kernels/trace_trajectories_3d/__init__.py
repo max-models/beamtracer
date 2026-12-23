@@ -15,5 +15,6 @@ from beamtracer.kernels import KERNEL_PACKAGE
 
 # the CUDA version includes mpiparticles' boris.cuh (the relativistic Boris block)
 kernel = KERNEL_PACKAGE.from_folder(
-    __name__, include_dirs=xp.kernels.source_roots("beamtracer", "mpiparticles")
+    __name__,
+    include_dirs=xp.kernels.source_roots("beamtracer", "mpiparticles", "simgeometry"),
 )

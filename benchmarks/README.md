@@ -151,6 +151,9 @@ float64 tracer before it; the fastest of 7 traces a run, the median of three alt
 |---|---|---|---|---|
 | `vlasov2d` | 100 000 | 90 ms | 10 ms | 8.8x |
 | `vlasov2d` | 1 000 000 | 895 ms | 86 ms | 10.4x |
-| `extraction3d` | 200 000 | 77 ms | 14 ms | 5.3x |
+| `extraction3d` | 200 000 | 82 ms | 4.9 ms | 17x |
 
-About 55 to 65 ms of the 86 are the kernel. Runs vary by 20% with the laptop's power limit.
+About 55 to 65 ms of the 86 are the kernel. `extraction3d` is one launch of the kernel, which
+tests the electrodes (two tubes) itself, with the trajectories ordered by their steps in the
+first trace of the beam: 14 ms without both, 8.1 ms (median) without the order, which gives
+6.2 ms in the same runs. Runs vary by 20% with the laptop's power limit.

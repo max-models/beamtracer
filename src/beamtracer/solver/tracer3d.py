@@ -18,6 +18,7 @@ from cunumpy.xp import to_numpy
 from methodcard import method
 from mpiparticles import lorentz_factor, proper_velocity
 from scipy import constants
+from simgeometry.solid_records import RECORD_COLUMNS
 
 from beamtracer._profiling import PROFILE_TAGS
 from beamtracer.kernels.trace_trajectories_3d import kernel as trace_trajectories_3d
@@ -470,7 +471,8 @@ class BeamTracer3D:
         """Trace ``particles`` until they leave the mesh or hit an electrode.
 
         With ``device="gpu"`` the arrays live on the device for the whole trace and only
-        the results are copied back. Those stopped in a sub-cell cut by an electrode
+        the results are copied back; its kernel decides the hits itself if every electrode
+        has records (`IonOpticsMesh3D.solid_records`). Otherwise those stopped in a sub-cell cut by an electrode
         surface are tested with the electrodes' own test, and the ones outside resume. A
         trace that records more crossings of a plane, or more points of a kept
         trajectory, than its buffers hold is repeated with larger ones.
@@ -554,6 +556,16 @@ class BeamTracer3D:
         lower = [units.position(c, a) for a, c in enumerate(mesh.origin)]
         upper = [units.position(c, a) for a, c in enumerate(mesh.upper)]
         inv_c2 *= units.speed**2
+        # with records of every electrode the GPU kernel decides all steps itself
+        solids_host, owner_host = mesh.solid_records()
+        n_solids = len(solids_host) if on_gpu else 0
+        if not n_solids:  # Pyccel takes no empty arrays
+            solids_host, owner_host = (
+                np.zeros((1, len(RECORD_COLUMNS))),
+                np.zeros(1, dtype=np.int64),
+            )
+        solids = device(units.solids(solids_host), real)
+        solid_electrode = device(owner_host)
         x, v, status, electrode = begin.states()
         steps = xp.zeros(n, dtype=xp.int64)
         while True:
@@ -581,7 +593,10 @@ class BeamTracer3D:
                     cells, subcells, SUBCELLS_3D, planes_dev, hits, counts,
                     path_slot, paths, path_count, threads, charge,
                     has_j, current_nodes, inv_c2, periodic_y, periodic_z,
+                    solids, solid_electrode, n_solids,
                 )  # fmt: skip
+                if n_solids:
+                    break
                 paused = active[status[active] == _PAUSED]
                 if not paused.size:
                     break
@@ -607,6 +622,8 @@ class BeamTracer3D:
         else:
             charge = host(add_slabs(charge))
         self.last_steps = None if on_gpu else steps
+        if on_gpu:
+            self._kept.order(steps)
         # back from the flat slabs (finest first) to the patches (coarse first)
         per_patch = [
             charge[offset : offset + int(np.prod(m.shape))].reshape(m.shape)

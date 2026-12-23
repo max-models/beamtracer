@@ -29,6 +29,7 @@ from methodcard import method
 from mpifield import Field
 from plasma_data import FieldMap, RunOutput, provenance
 from scipy import constants
+from simgeometry.solid_records import solid_records
 
 from beamtracer._profiling import PROFILE_TAGS
 from beamtracer.config import (
@@ -104,7 +105,9 @@ def _electrode_3d(name: str, params: ObjectParams) -> Electrode3D:
             points = np.stack([x, y, z], axis=0)
             return np.asarray(obj.contains_points(points), dtype=bool)
 
-    return Electrode3D(inside, float(params.bc_value), name)
+    records = solid_records(obj)
+    rows = () if records is None else tuple(map(tuple, records.tolist()))
+    return Electrode3D(inside, float(params.bc_value), name, rows)
 
 
 def _trajectories(beam: ParticleBeam, number: int) -> BeamParticles:
