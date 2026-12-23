@@ -3303,7 +3303,7 @@ wheels = [
 [[package]]
 name = "patchwork-amr"
 version = "0.2.0"
-source = { git = "https://github.com/max-models/patchwork?branch=devel#8f49667b034a8663ac6a92bd279559485abafe22" }
+source = { git = "https://github.com/max-models/patchwork?branch=devel#a33d7bffe31ce660c0e3440ce15559ecbeaa3158" }
 dependencies = [
     { name = "cunumpy" },
     { name = "maybempi" },
