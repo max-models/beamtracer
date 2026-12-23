@@ -126,6 +126,125 @@ def test_reionized_fraction(gas):
     )
 
 
+def product_shares(gas, cross_sections, num: int = NUM) -> dict[str, float]:
+    """The states of the reionized neutrals of a wide duct, as shares of them."""
+    beam = gaussian_beam(num, power=1.0, speed=SPEED, width=0.01, divergence=0.0)
+    transitions = ChargeStateTransitions(cross_sections)
+    result = Duct(
+        [round_duct(0.2)], port=LENGTH, transitions=transitions, gas=gas
+    ).trace(beam)
+    state = result.reionized.state
+    assert state.size > 0
+    return {
+        name: np.count_nonzero(state == k) / state.size
+        for k, name in enumerate(transitions.states)
+    }
+
+
+# target A makes mostly "+", target B, with three times the total, mostly "-"
+TWO_TARGETS = {
+    "A": {("0", "+"): 1.6e-19, ("0", "-"): 4e-20},
+    "B": {("0", "+"): 6e-20, ("0", "-"): 5.4e-19},
+}
+
+
+@pytest.mark.parametrize("density_a, density_b", [(1e18, 1e18), (3e18, 5e17)])
+def test_products_of_two_targets_follow_the_channel_rates(density_a, density_b):
+    shares = product_shares({"A": density_a, "B": density_b}, TWO_TARGETS)
+    densities = {"A": density_a, "B": density_b}
+    rates, squared = (
+        {
+            j: sum(
+                n * TWO_TARGETS[t]["0", j] * sum(TWO_TARGETS[t].values()) ** power
+                for t, n in densities.items()
+            )
+            for j in ("+", "-")
+        }
+        for power in (0, 1)
+    )
+    expected = rates["+"] / sum(rates.values())
+    # weights that count a target's total rate twice are far outside the tolerance
+    tolerance = binomial_tolerance(expected, NUM // 2)
+    assert abs(squared["+"] / sum(squared.values()) - expected) > 10 * tolerance
+    assert shares["+"] == pytest.approx(expected, abs=tolerance)
+    assert shares["-"] == pytest.approx(1 - expected, abs=tolerance)
+    assert shares["0"] == 0.0
+
+
+def test_products_follow_the_densities_where_the_neutral_is_born():
+    # target A fills the first half of the duct and B the second
+    half = LENGTH / 2
+    edge = 1e-6
+    gas = {
+        "A": AxialProfile((0.0, half, half + edge, LENGTH), (1e18, 1e18, 0.0, 0.0)),
+        "B": AxialProfile((0.0, half, half + edge, LENGTH), (0.0, 0.0, 1e18, 1e18)),
+    }
+    beam = gaussian_beam(NUM, power=1.0, speed=SPEED, width=0.01, divergence=0.0)
+    transitions = ChargeStateTransitions(TWO_TARGETS)
+    born = (
+        Duct([round_duct(0.2)], port=LENGTH, transitions=transitions, gas=gas)
+        .trace(beam)
+        .reionized
+    )
+    plus = born.state == transitions.states.index("+")
+    first = born.position[0] < half
+    assert plus[first].mean() == pytest.approx(
+        0.8, abs=binomial_tolerance(0.8, first.sum())
+    )
+    assert plus[~first].mean() == pytest.approx(
+        0.1, abs=binomial_tolerance(0.1, (~first).sum())
+    )
+
+
+@pytest.mark.parametrize(
+    "order", [("+", "0", "-"), ("0", "+", "-"), ("2+", "-", "+", "0")]
+)
+def test_transitions_in_another_state_order_give_the_same_products(order):
+    def trace(**options):
+        beam = gaussian_beam(NUM, power=1.0, speed=SPEED, width=0.01, divergence=0.0)
+        assert beam.states == ("-", "0", "+")
+        duct = Duct(
+            [round_duct(0.2)],
+            port=LENGTH,
+            transitions=ChargeStateTransitions(TWO_TARGETS, **options),
+            gas={"A": 1e18, "B": 0.0},
+        )
+        return duct.trace(beam).reionized
+
+    default, permuted = trace(states=("-", "0", "+")), trace(states=order)
+    np.testing.assert_array_equal(permuted.state, default.state)
+    np.testing.assert_array_equal(permuted.position, default.position)
+    share = np.mean(permuted.state == permuted.states.index("+"))
+    assert share == pytest.approx(0.8, abs=binomial_tolerance(0.8, NUM // 3))
+
+
+@pytest.mark.parametrize(
+    "tables, states, message",
+    [
+        ({("0", "+"): 1e-19, ("0", "2+"): 1e-20}, ("-", "0", "+", "2+"), "'2\\+'"),
+        ({("-", "+"): 1e-19}, ("-", "+"), "no neutral state"),
+    ],
+)
+def test_transitions_that_do_not_fit_the_markers_are_refused(tables, states, message):
+    beam = gaussian_beam(10, power=1.0, speed=SPEED, width=0.01, divergence=0.0)
+    transitions = ChargeStateTransitions({"A": tables}, states=states)
+    duct = Duct([], port=LENGTH, transitions=transitions, gas={"A": 1e18})
+    with pytest.raises(ValueError, match=message):
+        duct.trace(beam)
+
+
+def test_a_target_of_zero_density_changes_nothing():
+    alone = product_shares({"A": 1e18}, TWO_TARGETS)
+    assert product_shares({"A": 1e18, "B": 0.0}, TWO_TARGETS) == alone
+    assert alone["+"] == pytest.approx(0.8, abs=binomial_tolerance(0.8, NUM // 3))
+
+
+def test_a_channel_of_zero_cross_section_is_never_drawn():
+    tables = {"A": {("0", "+"): 2e-19, ("0", "-"): 0.0}, "B": {("0", "+"): 1e-19}}
+    shares = product_shares({"A": 1e18, "B": 1e18}, tables)
+    assert (shares["+"], shares["-"], shares["0"]) == (1.0, 0.0, 0.0)
+
+
 def test_reionization_points_follow_the_exponential():
     n, sigma = 1e19, 2e-20  # free path 5 m
     beam = gaussian_beam(NUM, power=1.0, speed=SPEED, width=0.01, divergence=0.0)

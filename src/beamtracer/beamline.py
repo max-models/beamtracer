@@ -730,13 +730,12 @@ class DuctResult:
     equations={
         "depth": r"\tau(x) = \sum_t \sigma_t^\mathrm{out} \int_{x_0}^{x} n_t\, dx', \qquad \sigma_t^\mathrm{out} = \sum_{j \ne 0} \sigma_t(0 \to j)",
         "birth": r"\tau(x_\mathrm{born}) = \tau(x_0) + \xi\, \frac{v_x}{|\mathbf v|}, \qquad \xi \sim \mathrm{Exp}(1)",
-        "product": r"P(j) \propto \sum_t n_t(x_\mathrm{born})\, \sigma_t^\mathrm{out}\, \sigma_t(0 \to j)",
+        "product": r"P(j) = \frac{\sum_t n_t(x_\mathrm{born})\, \sigma_t(0 \to j)}{\sum_t n_t(x_\mathrm{born})\, \sigma_t^\mathrm{out}}",
         "walls": r"\mathbf x_\mathrm{end} = \mathbf x_0 + \mathbf v \frac{x_\mathrm{port} - x_0}{v_x}, \qquad \text{the first wall crossing of the segment, else the port}",
     },
     assumptions=(
         r"neutrals on straight lines along $+x$; a reionized neutral stops where it is born, transitions back to the neutral state are not followed",
         r"$\int n_t\, ds = \int n_t\, dx\, |\mathbf v| / v_x$ along the slanted path; $\tau$ tabulated by the trapezoidal rule on 1025 nodes plus the profile points and inverted by linear interpolation",
-        r"the product is drawn with the weights $n_t \sigma_t^\mathrm{out} \sigma_t(0 \to j)$ as coded; $\propto \sum_t n_t \sigma_t(0 \to j)$ would be the rate of each channel, the same for one target",
         r"walls are simgeometry shapes (`simgeometry.crossings.crossings`: analytic for boxes, spheres and slanted tubes, sampled otherwise); a marker starting inside a wall stops at once",
     ),
     references=(
@@ -792,17 +791,31 @@ class Duct:
                 )
         self._rng = np.random.default_rng(self.seed)
 
-    def _loss(self, neutral: int) -> tuple[list[str], np.ndarray, np.ndarray]:
-        """The targets, their rates out of ``neutral`` (m^2) and branching ``(t, s)``."""
+    def _loss(self, states: Sequence[str]) -> tuple[list[str], np.ndarray, np.ndarray]:
+        """The targets, their rates out of ``"0"`` and into each of ``states`` ``(t, s)`` (m^2).
+
+        The states are matched by name: the transitions may list them in another order.
+        """
         targets = list(self._gas)
+        names = tuple(self.transitions.states)
+        if "0" not in names:
+            raise ValueError("the transitions have no neutral state '0'")
+        neutral = names.index("0")
         rates = np.zeros(len(targets))
-        branches = np.zeros((len(targets), len(self.transitions.states)))
+        products = np.zeros((len(targets), len(states)))
         for k, target in enumerate(targets):
-            column = self.transitions.matrix(target)[:, neutral].copy()
+            column = self.transitions.matrix(target)[:, neutral]
             rates[k] = -column[neutral]
-            column[neutral] = 0.0
-            branches[k] = column
-        return targets, rates, branches
+            for name, rate in zip(names, column, strict=True):
+                if name == "0" or rate == 0.0:
+                    continue
+                if name not in states:
+                    raise ValueError(
+                        f"the transitions make {name!r}, which is not a state of the "
+                        f"markers {tuple(states)}"
+                    )
+                products[k, states.index(name)] = rate
+        return targets, rates, products
 
     def _optical_depth(self, start: float, rates: np.ndarray, targets: list[str]):
         """``tau(x) = sum_t sigma_t int_start^x n_t dx`` on nodes from ``start`` to the port."""
@@ -860,7 +873,7 @@ class Duct:
         born = np.full(num, np.inf)
         state = markers.state.copy()
         if self._gas and num:
-            targets, rates, branches = self._loss(neutral)
+            targets, rates, products = self._loss(markers.states)
             nodes, tau = self._optical_depth(float(x0.min()), rates, targets)
             stretch = np.linalg.norm(markers.velocity, axis=0) / vx
             depth = self._rng.exponential(1.0, num) / stretch + np.interp(
@@ -869,14 +882,9 @@ class Duct:
             reached = depth < tau[-1]
             x_born = np.interp(depth[reached], tau, nodes)
             born[reached] = (x_born - x0[reached]) / (self.port - x0[reached])
-            # the product: by the targets' shares of the rate there and their branches
-            shares = np.array(
-                [
-                    r * _as_profile(self._gas[t])(x_born)
-                    for t, r in zip(targets, rates, strict=True)
-                ]
-            )
-            weights = (shares.T @ branches) if len(targets) else np.zeros((0, 0))
+            # the product: by the rate of each channel there, sum_t n_t sigma_t(0 -> j)
+            densities = np.array([_as_profile(self._gas[t])(x_born) for t in targets])
+            weights = densities.T @ products
             cumulative = np.cumsum(weights, axis=1)
             cumulative /= cumulative[:, -1:]
             draw = self._rng.random(reached.sum())
