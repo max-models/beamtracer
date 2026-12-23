@@ -66,6 +66,7 @@ export default defineDocs({
 			label: 'Beam optics',
 			items: [
 				{ label: 'Overview', slug: 'beam-optics' },
+				{ label: 'Beam transport', slug: 'examples/beam-transport' },
 				{ label: 'Graded mesh', slug: 'examples/graded-mesh' },
 				{ label: 'Mesh refinement', slug: 'examples/mesh-refinement' },
 				{ label: 'Graded beam axis', slug: 'example-scripts/graded-beam-axis' },

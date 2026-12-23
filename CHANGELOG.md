@@ -16,6 +16,9 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Tutorial "Beam transport": `BeamOptics` run directly with `SpaceChargeCompensation`, `Solenoid`,
+  `AxialField`, `ChargeChangingParams`, one round of `NeutralizerChannel`'s coupling and a potential
+  given as an expression, each checked against a formula.
 - `BeamOpticsConfig.mirror_faces`: faces of a 2D grid (`"x_min"`, `"y_max"` and in planar
   geometry `"y_min"`) that mirror the trajectories back instead of ending them, such as the
   plane halfway to the next aperture; reflected in the compiled tracer's kernels (Pyccel and
