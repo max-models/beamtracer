@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.10"
 resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'win32'",
@@ -4776,7 +4776,7 @@ wheels = [
 [[package]]
 name = "simgeometry"
 version = "0.2.1"
-source = { git = "https://github.com/max-models/simgeometry?branch=devel#ab0191af5d941cb1234d28720c2a26e8bc3f09b5" }
+source = { git = "https://github.com/max-models/simgeometry?branch=devel#e1b35fb494bd995801501fef8764d5db64783b57" }
 dependencies = [
     { name = "cunumpy" },
     { name = "maybempi" },
