@@ -18,6 +18,9 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- With `field_backend="multigrid"` the MPI ranks share the field solve (patchwork's
+  `DistributedMultigridBackend`) instead of each solving the whole field: `extraction3d` with
+  420 000 nodes and ten iterations takes 6.4 s on 4 ranks and 21.3 s on one.
 - The trajectories are shared among threads and MPI ranks by the steps each took in the last
   trace (at random in the first one) instead of round robin, and the electrode lookup runs on
   all threads: `plasma2d` with 400 000 trajectories on 4 ranks traces with an efficiency of

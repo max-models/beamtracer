@@ -3292,7 +3292,7 @@ wheels = [
 [[package]]
 name = "patchwork-amr"
 version = "0.2.0"
-source = { git = "https://github.com/max-models/patchwork?branch=devel#e8ed9cb2feb02d242ddef18de92833c9c2f6856a" }
+source = { git = "https://github.com/max-models/patchwork?branch=devel#8f49667b034a8663ac6a92bd279559485abafe22" }
 dependencies = [
     { name = "cunumpy" },
     { name = "maybempi" },
@@ -3306,6 +3306,7 @@ dependencies = [
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "scope-profiler" },
+    { name = "threadpoolctl" },
 ]
 
 [[package]]

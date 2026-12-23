@@ -1,6 +1,7 @@
 """BeamOptics under MPI: two ranks give the serial beam, in 2D and 3D (skipped without mpirun and mpi4py).
 
-With ``field_backend="petsc"`` the ranks share the field solve (skipped without petsc4py).
+With ``field_backend="multigrid"`` or ``"petsc"`` the ranks share the field solve (the latter
+skipped without petsc4py).
 """
 
 from __future__ import annotations
@@ -75,6 +76,9 @@ def _ranks(case: str, backend: str) -> dict:
     [
         ("planar", "lu", 1e-12),
         ("quadrupole3d", "lu", 1e-12),
+        ("planar", "multigrid", 1e-6),
+        ("quadrupole3d", "multigrid", 1e-6),
+        ("extraction", "multigrid", 1e-6),
         pytest.param("planar", "petsc", 1e-6, marks=PETSC),
         pytest.param("quadrupole3d", "petsc", 1e-6, marks=PETSC),
         pytest.param("extraction", "petsc", 1e-6, marks=PETSC),

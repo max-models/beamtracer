@@ -273,7 +273,7 @@ def vlasov_iterate(
     trace that share of the trajectories (every ``k``-th, the current of each beam kept)
     until the potential changes by less than ``coarse_tolerance`` [V], then all of them.
     ``field_backend`` is patchwork's backend of the field solve, distributed over
-    ``comm`` with ``"petsc"`` (`IonOpticsPoisson`). ``refinement`` are boxes of finer
+    ``comm`` with ``"petsc"`` and ``"multigrid"`` (`IonOpticsPoisson`). ``refinement`` are boxes of finer
     cells: the field is solved on the composite mesh and the trajectories step and deposit
     on the finest box they are in; the state's potential and charge density are then those
     of the base mesh, the composite ones beside them. On an `IonOpticsMesh3D` (with a

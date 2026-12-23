@@ -54,6 +54,11 @@ COARSEST_UNKNOWNS = 30
 #: The backends that precondition every Newton step with its own Jacobian.
 REFRESHED_BACKENDS = ("multigrid",)
 
+#: The relative residual of a linear solve split over the ranks: of the rows as they are, so
+#: those with a surface close to the node (up to 1000 times larger) dominate it, and 1e-10
+#: left errors of 3e-7 in the potential.
+SHARED_RTOL = 1e-12
+
 #: The relative residual of a Newton step by GMRES with ``backend="amg"`` or ``"multigrid"`` (an inexact
 #: Newton step: near the solution each step gains this factor).
 NEWTON_KRYLOV_RTOL = 1e-3
@@ -154,11 +159,23 @@ _FACES = {
 }
 
 
-def _patchwork_backend(backend: str, threads: int | None = None) -> Any:
+def _patchwork_backend(
+    backend: str, threads: int | None = None, comm: Any = None
+) -> Any:
     """Patchwork's backend for a name: ``"multigrid"`` smooths by Gauss--Seidel (compiled).
 
-    On ``threads`` OpenMP threads (``None``: patchwork's own choice).
+    On ``threads`` OpenMP threads (``None``: patchwork's own choice), and split over the
+    ranks of ``comm`` if it has several.
     """
+    if backend == "multigrid" and comm is not None and comm.Get_size() > 1:
+        from patchwork import DistributedMultigridBackend
+
+        return DistributedMultigridBackend(
+            rtol=SHARED_RTOL,
+            smoothing_steps=1,
+            coarsest_unknowns=COARSEST_UNKNOWNS,
+            num_threads=threads,
+        )
     if backend == "multigrid":
         from patchwork import MultigridBackend
 
@@ -328,7 +345,7 @@ class _Field:
             hierarchy,
             faces=faces,
             embedded=bodies,
-            backend=_patchwork_backend(backend, threads),
+            backend=_patchwork_backend(backend, threads, comm),
             metric="cylindrical" if cylindrical else "cartesian",
             min_fraction=1.0e-3,
         )
@@ -484,7 +501,7 @@ class _Field3D:
             hierarchy,
             faces=faces,
             embedded=bodies,
-            backend=_patchwork_backend(backend, threads),
+            backend=_patchwork_backend(backend, threads, comm),
             min_fraction=1.0e-3,
         )
         nodes = self.solver.nodes
@@ -557,9 +574,10 @@ class IonOpticsPoisson:
     the ranks share the mesh's rows: a Krylov method with algebraic multigrid), ``"amg"``
     (every rank, algebraic multigrid preconditioning a Krylov method: no factorisation,
     for large and 3D meshes; with a plasma a Newton--Krylov method whose AMG
-    preconditioner is kept, `_newton_krylov`), ``"multigrid"`` (every rank, patchwork's
-    geometric multigrid with a compiled Gauss--Seidel V-cycle; with a plasma every
-    Newton step preconditioned by its own Jacobian) or ``"auto"``.
+    preconditioner is kept, `_newton_krylov`), ``"multigrid"`` (patchwork's
+    geometric multigrid with a compiled Gauss--Seidel V-cycle, its rows split over the
+    ranks of ``comm``; with a plasma every Newton step preconditioned by its own Jacobian)
+    or ``"auto"``.
     """
 
     def __init__(
@@ -581,7 +599,7 @@ class IonOpticsPoisson:
         self.mesh = mesh
         self.reuse_jacobian = bool(reuse_jacobian)
         self.backend = backend
-        #: The communicator the solve is distributed over (``"petsc"``), or None.
+        #: The communicator the solve is distributed over (``"petsc"``, ``"multigrid"``), or None.
         self.comm = comm
         self.refinement = tuple(refinement)
         self.threads = threads
@@ -642,6 +660,67 @@ class IonOpticsPoisson:
             coordinates = coordinates[::-1]
         return np.ascontiguousarray(coordinates)
 
+    @staticmethod
+    def _lumped_volumes(solver: Any) -> np.ndarray | None:
+        """The volumes ``V`` if a reaction ``c`` adds ``T^T diag(V c) T`` to the operator.
+
+        ``T`` gives the hanging nodes from the unknowns; None if this rank's rows of the
+        load matrix are not ``T^T diag(V)``.
+        """
+        transfer = solver.nodes.reduction[:, solver.rows]
+        volumes = np.asarray(solver.volumes, dtype=float)
+        probe = np.random.default_rng(0).standard_normal(volumes.size)
+        loaded = solver.load @ probe
+        largest = float(np.abs(loaded).max(initial=0.0)) or 1.0
+        lumped = np.allclose(
+            loaded, transfer.T @ (volumes * probe), rtol=0.0, atol=1e-12 * largest
+        )
+        return volumes if lumped else None
+
+    def _newton_shared(
+        self,
+        field: _Field | _Field3D,
+        phi: np.ndarray,
+        u: np.ndarray,
+        base: np.ndarray,
+        density_of: Callable[[np.ndarray], np.ndarray],
+        temperature: float,
+        sign: int,
+        stop: float,
+        max_newton: int,
+    ) -> np.ndarray:
+        """Newton's method with the multigrid split over the ranks (``"multigrid"``).
+
+        Every rank evaluates the residual on its rows; patchwork's `DistributedMultigrid`
+        solves the step's own Jacobian to `NEWTON_KRYLOV_RTOL` and gives every rank the
+        whole update, so all ranks stop together. Returns the unknowns. Collective.
+        """
+        solver = field.solver
+        multigrid: Any = solver.solver
+        comm = solver.nodes.hierarchy.comm
+        volumes = self._lumped_volumes(solver)
+        lumped = all(comm.allgather(volumes is not None))
+        iterations = krylov_iterations = 0
+        for iterations in range(1, max_newton + 1):  # noqa: B007 (counted after the loop)
+            phi[solver.unknowns] = u
+            field.fill_hanging(phi)
+            density = density_of(phi)
+            residual = solver.stiffness @ u - base - solver.load @ (sign * density)
+            if lumped and volumes is not None:
+                multigrid.update_reaction(volumes * (density / temperature))
+            else:
+                solver.set_reaction(density / temperature)
+                multigrid = solver.solver
+            field.jacobian = True
+            delta = multigrid.solve(-residual, rtol=NEWTON_KRYLOV_RTOL)
+            krylov_iterations += multigrid.iterations
+            u = u + delta
+            if float(np.max(np.abs(delta))) < stop:
+                break
+        self.newton_iterations = self.factorisations = iterations
+        self.krylov_steps = krylov_iterations
+        return u
+
     def _newton_krylov(
         self,
         field: _Field | _Field3D,
@@ -685,14 +764,8 @@ class IonOpticsPoisson:
         if refresh and callable(take):
             # the lumped reaction is K + T^T diag(V c) T (T: the hanging nodes from the
             # unknowns): hand the multigrid only the weights V c
-            transfer = solver.nodes.reduction[:, unknowns]
-            volumes = np.asarray(solver.volumes, dtype=float)
-            probe = np.random.default_rng(0).standard_normal(phi.size)
-            loaded = solver.load @ probe
-            if np.allclose(
-                loaded, transfer.T @ (volumes * probe), rtol=0.0,
-                atol=1e-12 * float(np.abs(loaded).max() or 1.0),
-            ):  # fmt: skip
+            volumes = self._lumped_volumes(solver)
+            if volumes is not None:
                 lumped = (take, volumes)
         for iterations in range(1, max_newton + 1):  # noqa: B007 (counted after the loop)
             phi[unknowns] = u
@@ -870,6 +943,21 @@ class IonOpticsPoisson:
         scale = max(
             float(np.ptp(prescribed)) if prescribed.size else 0.0, temperature, 1.0
         )
+        shared = solver.backend.name == "distributed-multigrid"
+        if shared and solver.solver is not None:
+
+            def density_of(phi: np.ndarray) -> np.ndarray:
+                exponent = -sign * (phi - up) / temperature
+                return amplitude * np.exp(np.minimum(exponent, 50.0))
+
+            u = self._newton_shared(
+                field, phi, u, base, density_of, temperature, sign,
+                tolerance * scale, max_newton,
+            )  # fmt: skip
+        if shared:
+            phi[unknowns] = u
+            field.fill_hanging(phi)
+            return layout.on_base(phi) if on_mesh else phi
         if self.backend in KRYLOV_BACKENDS:
             u = self._newton_krylov(
                 field, phi, u, base, amplitude, temperature, up, sign,
