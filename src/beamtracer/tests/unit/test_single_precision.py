@@ -227,7 +227,7 @@ def test_a_start_off_the_mesh_is_left_to_the_exact_test() -> None:
     np.testing.assert_array_equal(cut, [1])
 
 
-def test_the_trajectories_of_a_kept_beam_are_ordered_once_by_their_steps() -> None:
+def test_a_kept_beam_is_ordered_by_the_steps_of_its_last_trace() -> None:
     beam = BeamOptics(_planar())._particles(update=False)[0]
     start = BeamStart(**dict.fromkeys(f.name for f in fields(BeamStart)))
     start = replace(start, active=np.array([0, 2, 3, 4]))
@@ -237,10 +237,7 @@ def test_the_trajectories_of_a_kept_beam_are_ordered_once_by_their_steps() -> No
     kept.order(np.array([7, 99, 1, 9, 3]))
     np.testing.assert_array_equal(kept.get(beam, (), None).active, [3, 0, 4, 2])
     kept.order(np.arange(5))
-    np.testing.assert_array_equal(kept.get(beam, (), None).active, [3, 0, 4, 2])
-    kept.get(beam, (1,), lambda: start)  # another start is ordered anew
-    kept.order(np.arange(5))
-    np.testing.assert_array_equal(kept.get(beam, (1,), None).active, [4, 3, 2, 0])
+    np.testing.assert_array_equal(kept.get(beam, (), None).active, [4, 3, 2, 0])
 
 
 def test_a_beam_is_moved_to_the_device_once_and_not_changed_in_place() -> None:
