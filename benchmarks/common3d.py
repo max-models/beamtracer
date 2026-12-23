@@ -417,23 +417,20 @@ def run_ibsimu(
 # beamtracer ------------------------------------------------------------------------
 
 
-def run_beamtracer(
+def beamtracer_config(
     case: Case3D,
     nodes: tuple[int, int, int],
     h: float,
     particles: int,
     integrator: str,
-    region: Region,
-) -> Outcome3D:
-    """Run a 3D case as a beamtracer `BeamOptics` model on a 3D grid."""
+) -> Any:
+    """The `BeamOpticsConfig` of a 3D case, with one diagnostic plane at the exit."""
     import tempfile
     from pathlib import Path
 
     from plasma_data import FieldMap
-    from scipy.constants import atomic_mass, e
 
     from beamtracer import (
-        BeamOptics,
         BeamOpticsConfig,
         ExtractionPlasma,
         FieldBCs,
@@ -481,10 +478,8 @@ def run_beamtracer(
             initial_plasma_x=case.plasma["initial_x"],
             rho_e=case.plasma["rho"],
         )
-    folder = None
     if case.bx is not None:
-        folder = tempfile.mkdtemp()
-        path = Path(folder) / "bx.nc"
+        path = Path(tempfile.mkdtemp()) / "bx.nc"
         axes = {
             name: case.origin[a] + h * np.arange(nodes[a])
             for a, name in enumerate("xyz")
@@ -495,8 +490,26 @@ def run_beamtracer(
         ).write(path)
         args["field_map"] = FieldMapParams(str(path))
     plane = upper[0] - 1e-9 * (upper[0] - case.origin[0])
+    return BeamOpticsConfig(diagnostic_planes=[plane], **args)
+
+
+def run_beamtracer(
+    case: Case3D,
+    nodes: tuple[int, int, int],
+    h: float,
+    particles: int,
+    integrator: str,
+    region: Region,
+) -> Outcome3D:
+    """Run a 3D case as a beamtracer `BeamOptics` model on a 3D grid."""
+    from scipy.constants import atomic_mass, e
+
+    from beamtracer import BeamOptics
+
+    config = beamtracer_config(case, nodes, h, particles, integrator)
+    plane = config.diagnostic_planes[0]
     with region("setup"):
-        model = BeamOptics(BeamOpticsConfig(diagnostic_planes=[plane], **args))
+        model = BeamOptics(config)
     with region("run"):
         model.run()
     hits = model.plane(plane)

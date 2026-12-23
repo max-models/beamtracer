@@ -13,7 +13,6 @@ then the charge is divided by the node volumes.
 from __future__ import annotations
 
 import functools
-import os
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -33,6 +32,13 @@ from beamtracer.solver.device import DEVICES, array_module, gpu_available
 from beamtracer.solver.fields import StaggeredElectricField
 from beamtracer.solver.fragmentation import Fragmentation, NeutralFragments, fly
 from beamtracer.solver.mesh import IonOpticsMesh
+from beamtracer.solver.parallel import (
+    add_slabs,
+    map_chunks,
+    num_threads,
+    share_of,
+    trace_order,
+)
 from beamtracer.solver.refinement import Layout, PatchedElectricField
 
 #: Status of a finished trajectory.
@@ -45,22 +51,6 @@ _ALIVE, _PAUSED = -1, -2
 SUBCELLS = 8
 #: The integrators of `BeamTracer`, numbered as in the compiled tracer.
 INTEGRATORS = ("rk4", "boris")
-
-
-def share_of(n: int, rank: int, size: int) -> slice:
-    """The share of ``rank`` of ``n`` items among ``size`` ranks: contiguous, in rank order."""
-    return slice(rank * n // size, (rank + 1) * n // size)
-
-
-def _num_threads() -> int:
-    """The OpenMP threads of the compiled tracer: ``OMP_NUM_THREADS``, else the usable cores."""
-    value = os.environ.get("OMP_NUM_THREADS", "").split(",")[0].strip()
-    if value.isdigit() and int(value) > 0:
-        return int(value)
-    try:
-        return len(os.sched_getaffinity(0))
-    except AttributeError:  # macOS, Windows
-        return os.cpu_count() or 1
 
 
 def _geometry(mesh: IonOpticsMesh) -> int:
@@ -580,6 +570,11 @@ class BeamTracer:
         #: arrays of all ranks in rank order: the ranks share the electrode lookup.
         self.ranks: tuple[int, int] = (0, 1)
         self.allgather: Callable[[np.ndarray], list[np.ndarray]] | None = None
+        #: The OpenMP threads of the compiled tracer (``None``: `parallel.num_threads`).
+        self.threads: int | None = None
+        #: The steps every trajectory took in the last compiled trace: the next one shares
+        #: the work among the threads by them, if it has as many trajectories.
+        self.last_steps: np.ndarray | None = None
         #: The random stream of analog charge changes, e.g. the MPI rank.
         self.stream = 0
         # Cells with an electrode node or a node next to one: only particles in these cells
@@ -1312,13 +1307,18 @@ class BeamTracer:
                 self._lookup = (cells, np.full(1, -1, dtype=np.int64))
                 return self._lookup
             cells[ci, cj] = np.arange(ci.size, dtype=np.int64)
+            threads = self.threads if self.threads is not None else num_threads()
+
+            def sample(*index: np.ndarray) -> np.ndarray:
+                return map_chunks(self._subcells, index, threads)
+
             rank, size = self.ranks
             if size > 1 and self.allgather is not None:
                 share = share_of(ci.size, rank, size)
-                parts = self.allgather(self._subcells(ci[share], cj[share]))
+                parts = self.allgather(sample(ci[share], cj[share]))
                 subcells = np.concatenate(parts, axis=0)
             else:
-                subcells = self._subcells(ci, cj)
+                subcells = sample(ci, cj)
             self._lookup = (cells, subcells.ravel())
         return self._lookup
 
@@ -1412,7 +1412,14 @@ class BeamTracer:
         planes = np.array(self.planes or (np.nan,), dtype=float)
         on_gpu = self.device == "gpu"
         # the CUDA kernel takes one thread per trajectory, the Pyccel one per host thread
-        threads = 1 if on_gpu else max(1, min(_num_threads(), start_host.size))
+        threads = self.threads if self.threads is not None else num_threads()
+        threads = 1 if on_gpu else max(1, min(threads, start_host.size))
+        last_steps = self.last_steps
+        if last_steps is not None and last_steps.size != n:
+            last_steps = None  # another beam
+        start_host = trace_order(
+            start_host, np.zeros(n, dtype=np.int64), last_steps, threads
+        )
         nodes = int(patch_int[:, 4].sum())
 
         def device(array: Any) -> Any:
@@ -1461,6 +1468,7 @@ class BeamTracer:
                 el[paused[inside]] = hit[inside]
                 active_host = paused[~inside]
                 stat[active_host] = _ALIVE
+                active_host = trace_order(active_host, host(steps), last_steps, threads)
                 status, electrode = device(stat), device(el)
                 active = device(active_host)
             most = int(host(counts).max()) if counts.size else 0
@@ -1470,7 +1478,9 @@ class BeamTracer:
             self._capacity = (max(capacity, most), max(path_capacity, longest))
             x, v, status, electrode = (a.copy() for a in initial)
             steps = xp.zeros(n, dtype=xp.int64)
-        charge = host(charge.sum(axis=0))
+        charge = host(add_slabs(charge))
+        steps_host = host(steps)
+        self.last_steps = steps_host
         # back from the flat slabs (finest first) to the patches (coarse first)
         per_patch = [
             charge[offset : offset + m.shape[0] * m.shape[1]].reshape(m.shape)
@@ -1515,7 +1525,7 @@ class BeamTracer:
                 for i in range(saved_ids.size)
             ],
             trajectory_species=species[saved_ids],
-            steps=int(host(steps).max()) if n else 0,
+            steps=int(steps_host.max()) if n else 0,
         )
 
     # -- tracing ----------------------------------------------------------------------------
@@ -1547,6 +1557,7 @@ class BeamTracer:
         if self._use_compiled():
             result = self._trace_compiled(particles)
         else:
+            self.last_steps = None
             result = self._trace_numpy(particles, self.save_trajectories)
         if result.current is None:
             # the compiled tracer keeps the trajectories as they started

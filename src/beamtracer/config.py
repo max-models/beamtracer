@@ -739,7 +739,7 @@ class BeamOpticsConfig:
     it: Krylov with algebraic multigrid, needs petsc4py), ``"amg"`` (every rank, algebraic
     multigrid preconditioning a Krylov method, no factorisation; with a plasma a
     Newton--Krylov method keeping its preconditioner; needs pyamg), ``"multigrid"``
-    (every rank, patchwork's geometric multigrid with a compiled Gauss--Seidel V-cycle;
+    (patchwork's geometric multigrid with a compiled Gauss--Seidel V-cycle, split over the ranks;
     with a plasma every Newton step preconditioned by its own Jacobian, which the
     multigrid takes as a diagonal update; the fastest for 3D and large meshes) or
     ``"auto"``. ``tracer_device`` is ``"cpu"`` (the Pyccel tracer on the host, in
