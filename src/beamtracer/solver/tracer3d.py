@@ -24,6 +24,8 @@ from beamtracer.kernels.trace_trajectories_3d import kernel as trace_trajectorie
 from beamtracer.solver.device import (
     DEVICES,
     SINGLE_SLABS,
+    BeamStart,
+    KeptStart,
     TraceUnits,
     array_module,
     array_module_of,
@@ -212,6 +214,7 @@ class BeamTracer3D:
         #: The precision of a trace, ``None`` for the device's own (`trace_precision`).
         self.precision = precision
         trace_precision(device, precision)
+        self._kept = KeptStart()
         self.step_fraction = float(step_fraction)
         self.max_steps = int(max_steps)
         self.planes = tuple(float(p) for p in planes)
@@ -404,6 +407,64 @@ class BeamTracer3D:
 
     # -- tracing ----------------------------------------------------------------------------
 
+    def _beam_start(self, particles: BeamParticles, xp: Any, single: bool) -> BeamStart:
+        """The start of a compiled trace of ``particles``, in the arrays of ``xp``.
+
+        Those starting in an electrode are found as the kernel finds the later ones.
+        """
+        mesh = self.mesh
+        n = len(particles)
+        host = to_numpy
+
+        def device(array: Any, dtype: Any = None) -> Any:
+            """``array`` as the device's contiguous array (no copy on the host)."""
+            return xp.ascontiguousarray(xp.asarray(array), dtype=dtype)
+
+        charges, current = device(particles.charge), device(particles.current, float)
+        qm = charges / device(particles.mass)
+        dq = xp.sign(charges) * xp.abs(current)
+        units = TraceUnits()
+        if single:
+            units = TraceUnits.cells(mesh.h, tuple(mesh.origin), qm, dq)
+        real = units.dtype
+
+        x = device(particles.position, float)
+        velocity = particles.velocity
+        if self.relativistic:  # the kernel advances the proper velocities
+            velocity = proper_velocity(
+                np.asarray(velocity, dtype=float), self.speed_of_light
+            )
+        v = device(velocity, float)
+        cells_host, subcells_host = self._electrode_lookup()
+        cells, subcells = device(cells_host), device(subcells_host)
+        status = xp.full(n, _ALIVE, dtype=xp.int64)
+        electrode = xp.full(n, -1, dtype=xp.int64)
+        if mesh.electrodes and n:
+            points = self._mesh_points(x)
+            index = tuple(
+                (p - o) / mesh.h for p, o in zip(points, mesh.origin, strict=True)
+            )
+            electrode, cut = start_electrodes(index, cells, subcells, SUBCELLS_3D)
+            if cut.size:
+                hit = mesh.inside_solid(*(host(p[cut]) for p in points))
+                electrode[cut] = device(hit, xp.int64)
+            status[electrode >= 0] = ELECTRODE
+        start = xp.flatnonzero(status == _ALIVE).astype(xp.int64)
+        return BeamStart(
+            units=units,
+            x=units.positions(x),
+            v=v / units.speed if single else v,
+            qm=device(qm * units.ratio if single else qm, real),
+            dq=device(dq / units.current if single else dq, real),
+            current=current,
+            species=device(particles.species),
+            status=status,
+            electrode=electrode,
+            active=start,
+            cells=cells,
+            subcells=subcells,
+        )
+
     @scope_profiler.profile("beamtracer.trace", tags=PROFILE_TAGS)
     def trace(self, particles: BeamParticles) -> TraceResult:
         """Trace ``particles`` until they leave the mesh or hit an electrode.
@@ -435,36 +496,19 @@ class BeamTracer3D:
             """``array`` as the device's contiguous array (no copy on the host)."""
             return xp.ascontiguousarray(xp.asarray(array), dtype=dtype)
 
-        v_host = np.array(particles.velocity, dtype=float, order="C")
-        inv_c2 = 0.0
-        if self.relativistic:  # the kernel advances the proper velocities
-            v_host = np.ascontiguousarray(proper_velocity(v_host, self.speed_of_light))
-            inv_c2 = 1.0 / self.speed_of_light**2
-        charges, current = device(particles.charge), device(particles.current, float)
-        qm = charges / device(particles.mass)
-        dq = xp.sign(charges) * xp.abs(current)
-        species = particles.species
-        units = TraceUnits()
-        if single:
-            units = TraceUnits.cells(mesh.h, tuple(mesh.origin), qm, dq)
-        real = units.dtype
+        def make() -> BeamStart:
+            return self._beam_start(particles, xp, single)
 
-        x, v = xp.array(particles.position, dtype=float, order="C"), device(v_host)
-        cells_host, subcells_host = self._electrode_lookup()
-        cells, subcells = device(cells_host), device(subcells_host)
-        status = xp.full(n, _ALIVE, dtype=xp.int64)
-        electrode = xp.full(n, -1, dtype=xp.int64)
-        if mesh.electrodes and n:
-            points = self._mesh_points(x)
-            index = tuple(
-                (p - o) / mesh.h for p, o in zip(points, mesh.origin, strict=True)
-            )
-            electrode, cut = start_electrodes(index, cells, subcells, SUBCELLS_3D)
-            if cut.size:
-                hit = mesh.inside_solid(*(host(p[cut]) for p in points))
-                electrode[cut] = device(hit, xp.int64)
-            status[electrode >= 0] = ELECTRODE
-        start = xp.flatnonzero(status == _ALIVE).astype(xp.int64)
+        if on_gpu:
+            settings = (single, self.relativistic, self.speed_of_light)
+            begin = self._kept.get(particles, settings, make)
+        else:
+            begin = make()
+        units, real = begin.units, begin.units.dtype
+        qm, dq, start = begin.qm, begin.dq, begin.active
+        cells, subcells = begin.cells, begin.subcells
+        species = particles.species
+        inv_c2 = 1.0 / self.speed_of_light**2 if self.relativistic else 0.0
         save = self.save_trajectories
         saved_ids = np.arange(0, n, save) if save else np.zeros(0, int)
         path_slot = xp.full(n, -1, dtype=xp.int64)
@@ -501,10 +545,6 @@ class BeamTracer3D:
         periodic_y = int(mesh.periodic[1])
         periodic_z = int(mesh.periodic[2])
         nodes = int(patch_int[:, 6].sum())
-        x = units.positions(x)
-        v = v / units.speed if single else v
-        qm = device(qm * units.ratio if single else qm, real)
-        dq = device(dq / units.current if single else dq, real)
         fxs, fys, fzs = device(fxs, real), device(fys, real), device(fzs, real)
         patch_int_dev = device(patch_int)
         patch_real_dev = device(units.boxes(patch_real, 3), real)
@@ -514,7 +554,7 @@ class BeamTracer3D:
         lower = [units.position(c, a) for a, c in enumerate(mesh.origin)]
         upper = [units.position(c, a) for a, c in enumerate(mesh.upper)]
         inv_c2 *= units.speed**2
-        initial = (x.copy(), v.copy(), status.copy(), electrode.copy())
+        x, v, status, electrode = begin.states()
         steps = xp.zeros(n, dtype=xp.int64)
         while True:
             capacity, path_capacity = self._capacity
@@ -559,7 +599,7 @@ class BeamTracer3D:
             if most <= capacity and longest <= path_capacity:
                 break
             self._capacity = (max(capacity, most), max(path_capacity, longest))
-            x, v, status, electrode = (a.copy() for a in initial)
+            x, v, status, electrode = begin.states()
             steps = xp.zeros(n, dtype=xp.int64)
         if single:
             charge = host(charge.sum(axis=0, dtype=float))
@@ -594,10 +634,9 @@ class BeamTracer3D:
         if current_density is not None:
             current_density = np.stack([self._finalize(c) for c in current_density])
         hit_planes = []
-        species_dev = device(species)
         for p, position in enumerate(self.planes):
             records = plane_records(
-                hits[:, p], counts[:, p], current, species_dev, units
+                hits[:, p], counts[:, p], begin.current, begin.species, units
             )
             hit_planes.append(PlaneHits(position, *records))
         paths_host = host(paths).astype(float)

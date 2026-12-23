@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import functools
 import importlib
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -25,6 +26,8 @@ __all__ = [
     "DEVICES",
     "PRECISIONS",
     "SINGLE_SLABS",
+    "BeamStart",
+    "KeptStart",
     "TraceUnits",
     "array_module",
     "gpu_available",
@@ -185,6 +188,68 @@ class TraceUnits:
     def time(self) -> float:
         """The unit of time [s]."""
         return self.length / self.speed
+
+
+@dataclass(frozen=True)
+class BeamStart:
+    """A beam at the start of a trace: arrays on the tracer's device, in its units.
+
+    The field does not enter, so it is the same in every trace of the beam. A trace works
+    on copies of what the kernel writes (`BeamStart.states`).
+    """
+
+    units: TraceUnits
+    x: Any
+    v: Any
+    #: The charge-to-mass ratios and the signed currents, of the kernel's real type.
+    qm: Any
+    dq: Any
+    #: The currents [A] and the species, for the plane crossings.
+    current: Any
+    species: Any
+    status: Any
+    electrode: Any
+    #: The trajectories that do not start in an electrode.
+    active: Any
+    cells: Any
+    subcells: Any
+
+    def states(self) -> tuple[Any, Any, Any, Any]:
+        """Copies of the positions, velocities, statuses and electrodes."""
+        return tuple(a.copy() for a in (self.x, self.v, self.status, self.electrode))  # type: ignore[return-value]
+
+
+class KeptStart:
+    """The start of the beam traced last, kept on the GPU.
+
+    A Vlasov iteration traces one beam many times; it is then moved to the device once.
+    The host arrays of a kept beam are made read-only: changing them in place, which a
+    kept start would miss, raises an error. A trace of other arrays replaces the start.
+    """
+
+    _FIELDS = ("position", "velocity", "charge", "mass", "current", "species")
+
+    def __init__(self) -> None:
+        """Keep nothing yet."""
+        self._arrays: tuple[np.ndarray, ...] = ()
+        self._settings: tuple[Any, ...] = ()
+        self._start: BeamStart | None = None
+
+    def get(
+        self, particles: Any, settings: tuple[Any, ...], make: Callable[[], BeamStart]
+    ) -> BeamStart:
+        """The kept start of ``particles`` with these ``settings``, or a new one."""
+        arrays = tuple(getattr(particles, name) for name in self._FIELDS)
+        same = len(self._arrays) == len(arrays) and all(
+            a is b for a, b in zip(arrays, self._arrays, strict=True)
+        )
+        if self._start is None or not same or settings != self._settings:
+            self._start = None  # frees the memory of the old one first
+            self._start = make()
+            self._arrays, self._settings = arrays, settings
+            for array in arrays:
+                array.flags.writeable = False
+        return self._start
 
 
 def start_electrodes(

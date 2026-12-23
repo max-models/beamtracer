@@ -81,9 +81,18 @@ Blackwell at a load average of about 25):
 
 The GPU column is a float64 trace, timed before the single-precision one existed. Its gain over
 the compiled host tracer is moderate because this GPU's float64 rate is 1/64 of its float32
-and below the 20 cores'. The single-precision trace has no float64 operation in its steps;
-it has not been timed on a GPU yet. `benchmarks/tracer_speed.py` times all the paths on the
-IBSimu cases.
+and below the 20 cores'. The single-precision trace has no float64 operation in its steps. On
+the same GPU, whole traces against the float64 tracer before it (the median of three
+alternating runs, which vary by 20% with the laptop's power limit):
+
+| Case | Trajectories | float64, before | float32 | Speedup |
+|---|---|---|---|---|
+| `vlasov2d` | 100 000 | 90 ms | 10 ms | 8.8x |
+| `vlasov2d` | 1 000 000 | 895 ms | 86 ms | 10.4x |
+| `extraction3d` | 200 000 | 77 ms | 14 ms | 5.3x |
+
+A beam stays on the GPU between the iterations that trace it, its arrays on the host made
+read-only. `benchmarks/tracer_speed.py` times all the paths on the IBSimu cases.
 
 ## Threads and ranks
 
