@@ -80,6 +80,28 @@ is a float64 GPU with a large memory and many threads, so it wins where the NumP
 the alternative, and more so as the trajectories grow. `benchmarks/tracer_speed.py` times the
 three paths on the IBSimu cases.
 
+## Threads and ranks
+
+The trajectories are shared among the OpenMP threads (`OMP_NUM_THREADS`, by default all
+cores) and the MPI ranks (`mpirun -n 4 python run.py`; the ranks of a node divide its cores).
+They differ in length, so each iteration shares them by the steps they took in the last one.
+Efficiencies on 4 cores against 1 (`benchmarks/scaling.py`, a 4-core virtual machine):
+
+| case | workers | whole run | traces | field solves |
+| --- | --- | --- | --- | --- |
+| `plasma2d`, 400 000 trajectories | 4 threads | 0.90 | 0.92 | 0.25 (0.03 s) |
+| `plasma2d`, 400 000 trajectories | 4 ranks | 0.95 | 1.00 | 0.25 (0.03 s) |
+| `extraction3d`, 420 000 nodes, 2 iterations | 4 threads | 0.33 | 0.63 | 0.34 |
+| `extraction3d`, 420 000 nodes, 2 iterations | 4 ranks | 0.61 | 0.60 | 0.77 |
+| `extraction3d`, 420 000 nodes, 10 iterations | 4 ranks | 0.84 | 0.56 (0.29 s) | 1.01 |
+
+With `field_backend="multigrid"` (or `"petsc"`) the ranks share the field solve; with the other
+backends every rank solves the whole field. On threads only the multigrid's cycle runs in
+parallel, so a 3D run on a fine mesh is best on one rank per core, a 2D run with many
+trajectories on either. The setup of the fields, once per run, scales less than the solves: a
+run of few iterations gains less. The NumPy tracer (a magnetic or imposed field, charge changes)
+runs on one thread, so it scales with ranks only; the 3D GPU tracer needs a single rank.
+
 ## The configuration
 
 - **Mesh and field**: a uniform node mesh with Shortley--Weller cut cells at the electrodes

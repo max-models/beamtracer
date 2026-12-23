@@ -105,6 +105,16 @@ and at 32 the two codes agree to 2–3%, the beam's 900 trajectories being few f
 cells. IBSimu's threads do not shorten its field solve here; beamtracer's multigrid cycle
 runs on all of them.
 
+## Strong scaling
+
+`scaling.py` times a case, its traces and its field solves on 1, 2, 4, … OpenMP threads or MPI
+ranks, each count in a process of its own, and prints the efficiencies:
+
+```bash
+uv run python benchmarks/scaling.py plasma2d --particles 400000 --iterations 3
+uv run python benchmarks/scaling.py extraction3d --mode ranks --workers 1 2 4 --scale 2
+```
+
 ## The tracer's three paths
 
 `tracer_speed.py` times the trajectories alone: the NumPy tracer (the one of a magnetic or

@@ -188,3 +188,51 @@ def test_a_step_that_gmres_reports_short_is_taken_when_its_residual_is_small(
         IonOpticsPoisson(mesh, backend=backend).solve(
             rho, plasma=plasma, initial=initial
         )
+
+
+@pytest.mark.parametrize("lumped", [True, False])
+@pytest.mark.parametrize("three", [False, True])
+def test_the_multigrid_split_over_the_ranks_reaches_the_direct_solution(
+    three, lumped, monkeypatch
+) -> None:
+    """On one rank here (`test_mpi` runs two), with the reaction by weights or assembled."""
+    from maybempi import MPI
+
+    from beamtracer.solver import poisson
+
+    class Several:
+        """What `_patchwork_backend` asks of a communicator of two ranks."""
+
+        def Get_size(self) -> int:
+            return 2
+
+    backend = poisson._patchwork_backend("multigrid", 1, Several())
+    assert backend.name == "distributed-multigrid"
+    monkeypatch.setattr(poisson, "_patchwork_backend", lambda *_: backend)
+    if not lumped:
+        monkeypatch.setattr(IonOpticsPoisson, "_lumped_volumes", lambda *_: None)
+    if three:
+        mesh = IonOpticsMesh3D(
+            (21, 11, 11), (0.0, 0.0, 0.0), 5e-4,
+            [Electrode3D(lambda x, y, z: (x > 4.1e-3) & (x < 5.1e-3) & (y * y + z * z > 2.1e-3**2), -100.0)],
+            symmetry_planes=("y_min", "z_min"),
+        )  # fmt: skip
+        boxes = []
+    else:
+        mesh = _mesh()
+        boxes = [Refinement(1, (5e-3, 2e-3), (12e-3, 7e-3))]
+    shared = IonOpticsPoisson(
+        mesh, backend="multigrid", comm=MPI.COMM_WORLD, refinement=boxes
+    )
+    assert shared.layout.refined == bool(boxes)  # builds the field
+    monkeypatch.setattr(poisson, "_patchwork_backend", lambda name, *_: name)
+    direct = IonOpticsPoisson(mesh, reuse_jacobian=False, refinement=boxes)
+    rho = np.random.default_rng(1).uniform(0.0, 2e-6, direct.layout.size)
+    plasma = PLASMAS[0]
+    expected = direct.solve(rho, plasma=plasma)
+    found = shared.solve(rho, plasma=plasma)
+    np.testing.assert_allclose(found, expected, rtol=0, atol=2e-5)
+    assert shared.krylov_steps >= shared.newton_iterations > 0
+    # the Laplacian again after the Jacobians
+    vacuum = shared.solve(rho)
+    np.testing.assert_allclose(vacuum, direct.solve(rho), rtol=0, atol=1e-7)

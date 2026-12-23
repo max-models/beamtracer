@@ -62,6 +62,7 @@ from beamtracer.solver import (
 from beamtracer.solver.adaptive import AdaptiveRefinement
 from beamtracer.solver.fragmentation import NeutralFragments
 from beamtracer.solver.mesh3d import FACES_3D, Electrode3D, IonOpticsMesh3D
+from beamtracer.solver.parallel import deal_by_cost, deal_shuffled, num_threads
 from beamtracer.solver.refinement import PatchedElectricField, Refinement
 from beamtracer.solver.tracer3d import BeamTracer3D, beam_on_surface
 
@@ -444,6 +445,10 @@ class BeamOptics(RunOutput):
                 [self.species_mass, fragmentation.ion_mass]
             )
         self._state: VlasovState | None = None
+        #: The beams' trajectories and ``sum J / v``, once seeded (without an emission).
+        self._seeded: tuple[BeamParticles, float] | None = None
+        #: With MPI the number of trajectories and the ones this rank traces.
+        self._dealt: tuple[int, np.ndarray] | None = None
         self._is_finished = False
         self._fields: dict[tuple[str, bool], Field] = {}
         self._provenance: dict[str, str] | None = None
@@ -621,12 +626,42 @@ class BeamOptics(RunOutput):
             planar=not self.mesh.cylindrical,
         )
 
-    def _particles(self, update: bool = True) -> tuple[BeamParticles, float]:
-        """Return this rank's share of the beams and the total ``sum J / v``.
+    def _share(self, n: int, update: bool) -> np.ndarray:
+        """Return the trajectories of the ``n`` of the beams that this rank traces.
 
-        With an emission law and ``update``, the emitted current follows the field the
-        tracer has now; otherwise it is the last one.
+        At first dealt out at random (`deal_shuffled`); with ``update`` (collective) dealt
+        out again by the steps every trajectory took in the last trace, if all ranks
+        know them, so the ranks finish together.
         """
+        size = self.comm.Get_size()
+        dealt = self._dealt
+        if dealt is None or dealt[0] != n:
+            # as every rank does: the number of trajectories is the same on all of them
+            share = deal_shuffled(n, size)[self.rank :: size]
+        else:
+            share = dealt[1]
+            if update:
+                steps = self.tracer.last_steps
+                known = steps is not None and steps.size == share.size
+                parts = self.comm.allgather((share, steps if known else None))
+                if all(part[1] is not None for part in parts):
+                    cost = np.zeros(n, dtype=np.int64)
+                    for owned, taken in parts:
+                        cost[owned] = taken
+                    # in launch order, so every n-th kept trajectory is still spread over the beam
+                    share = np.sort(deal_by_cost(cost, size)[self.rank :: size])
+                    # the steps of the new share, for its threads
+                    self.tracer.last_steps = cost[share]
+        self._dealt = (n, share)
+        return share
+
+    def _beam(self, update: bool) -> tuple[BeamParticles, float]:
+        """Return all trajectories of the beams and the total ``sum J / v``.
+
+        Without an emission every call gives the same beam: it is seeded once.
+        """
+        if self._seeded is not None:
+            return self._seeded
         parts = []
         j_over_v = 0.0
         cylindrical = self.mesh.cylindrical
@@ -676,14 +711,34 @@ class BeamOptics(RunOutput):
             # no beams: the vacuum field of the electrodes
             parts.append(BeamParticles.empty())
         particles = BeamParticles.concatenate(parts)
-        size = 1 if self.comm is None else self.comm.Get_size()
-        if size > 1:
-            particles = particles.subset(slice(self.rank, None, size))
+        if self.config.emission is None:
+            for name in (
+                "position",
+                "velocity",
+                "charge",
+                "mass",
+                "current",
+                "species",
+            ):
+                getattr(particles, name).setflags(write=False)
+            self._seeded = (particles, j_over_v)
         return particles, j_over_v
 
     @property
     def _parallel(self) -> bool:
         return self.comm is not None and self.comm.Get_size() > 1
+
+    def _particles(self, update: bool = True) -> tuple[BeamParticles, float]:
+        """Return this rank's share of the beams and the total ``sum J / v``.
+
+        With an emission law and ``update``, the emitted current follows the field the
+        tracer has now; otherwise it is the last one. With MPI ``update`` is collective
+        (`_share`); without it the share is that of the last trace.
+        """
+        particles, j_over_v = self._beam(update)
+        if self._parallel:
+            particles = particles.subset(self._share(len(particles), update))
+        return particles, j_over_v
 
     def _allreduce(self, array: np.ndarray) -> np.ndarray:
         """Sum a float array over the ranks (a buffer ``Allreduce``, not pickled)."""
@@ -774,6 +829,7 @@ class BeamOptics(RunOutput):
         compensation = [
             Compensation(c.x_min, c.x_max, c.fraction) for c in config.compensation
         ]
+        self.tracer.threads = num_threads(self.comm)
         self.tracer.reduce = self._allreduce if self._parallel else None
         if self._parallel:
             self.tracer.ranks = (self.rank, self.comm.Get_size())

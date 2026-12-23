@@ -24,6 +24,13 @@ from beamtracer.kernels.trace_trajectories_3d import kernel as trace_trajectorie
 from beamtracer.solver.device import DEVICES, array_module, gpu_available
 from beamtracer.solver.fields3d import StaggeredElectricField3D
 from beamtracer.solver.mesh3d import IonOpticsMesh3D
+from beamtracer.solver.parallel import (
+    add_slabs,
+    map_chunks,
+    num_threads,
+    share_of,
+    trace_order,
+)
 from beamtracer.solver.refinement3d import PatchedElectricField3D
 from beamtracer.solver.tracer import (
     _ALIVE,
@@ -35,8 +42,6 @@ from beamtracer.solver.tracer import (
     TraceResult,
     _beam_speeds,
     _gaussian_samples,
-    _num_threads,
-    share_of,
 )
 
 #: Sub-cells per cell edge of the 3D electrode lookup (``SUBCELLS**3`` per cell).
@@ -219,6 +224,11 @@ class BeamTracer3D:
         #: arrays of all ranks in rank order: the ranks share the electrode lookup.
         self.ranks: tuple[int, int] = (0, 1)
         self.allgather: Callable[[np.ndarray], list[np.ndarray]] | None = None
+        #: The OpenMP threads of the compiled tracer (``None``: `parallel.num_threads`).
+        self.threads: int | None = None
+        #: The steps every trajectory took in the last compiled trace: the next one shares
+        #: the work among the threads by them, if it has as many trajectories.
+        self.last_steps: np.ndarray | None = None
         touch = (mesh.solid >= 0) | mesh.near_solid
         cells = np.zeros(tuple(n - 1 for n in mesh.shape), dtype=bool)
         for di in (0, 1):
@@ -299,13 +309,18 @@ class BeamTracer3D:
                 self._lookup = (cells, np.full(1, -1, dtype=np.int64))
                 return self._lookup
             cells[ci, cj, ck] = np.arange(ci.size, dtype=np.int64)
+            threads = self.threads if self.threads is not None else num_threads()
+
+            def sample(*index: np.ndarray) -> np.ndarray:
+                return map_chunks(self._subcells, index, threads)
+
             rank, size = self.ranks
             if size > 1 and self.allgather is not None:
                 share = share_of(ci.size, rank, size)
-                parts = self.allgather(self._subcells(ci[share], cj[share], ck[share]))
+                parts = self.allgather(sample(ci[share], cj[share], ck[share]))
                 subcells = np.concatenate(parts, axis=0)
             else:
-                subcells = self._subcells(ci, cj, ck)
+                subcells = sample(ci, cj, ck)
             self._lookup = (cells, subcells.ravel())
         return self._lookup
 
@@ -437,7 +452,14 @@ class BeamTracer3D:
         has_j = int(self.deposit_current)
         planes = np.array(self.planes or (np.nan,), dtype=float)
         # the CUDA kernel takes one thread per trajectory, the Pyccel one per host thread
-        threads = 1 if on_gpu else max(1, min(_num_threads(), start_host.size))
+        threads = self.threads if self.threads is not None else num_threads()
+        threads = 1 if on_gpu else max(1, min(threads, start_host.size))
+        last_steps = self.last_steps
+        if last_steps is not None and last_steps.size != n:
+            last_steps = None  # another beam
+        start_host = trace_order(
+            start_host, np.zeros(n, dtype=np.int64), last_steps, threads
+        )
         mirror_y = int("y_min" in mesh.symmetry_planes)
         mirror_z = int("z_min" in mesh.symmetry_planes)
         periodic_y = int(mesh.periodic[1])
@@ -498,6 +520,7 @@ class BeamTracer3D:
                 el[paused[inside]] = hit[inside]
                 active_host = paused[~inside]
                 stat[active_host] = _ALIVE
+                active_host = trace_order(active_host, host(steps), last_steps, threads)
                 status, electrode = device(stat), device(el)
                 active = device(active_host)
             most = int(host(counts).max()) if counts.size else 0
@@ -507,7 +530,9 @@ class BeamTracer3D:
             self._capacity = (max(capacity, most), max(path_capacity, longest))
             x, v, status, electrode = (device(a) for a in initial)
             steps = xp.zeros(n, dtype=xp.int64)
-        charge = host(charge.sum(axis=0))
+        charge = host(add_slabs(charge))
+        steps_host = host(steps)
+        self.last_steps = steps_host
         # back from the flat slabs (finest first) to the patches (coarse first)
         per_patch = [
             charge[offset : offset + int(np.prod(m.shape))].reshape(m.shape)
@@ -522,7 +547,7 @@ class BeamTracer3D:
             )
         current_density = None
         if has_j:
-            current_density = host(current_nodes.sum(axis=0)).reshape(3, *mesh.shape)
+            current_density = host(add_slabs(current_nodes)).reshape(3, *mesh.shape)
         if self.reduce is not None:
             node_charge = self.reduce(node_charge)
             if current_density is not None:
@@ -564,7 +589,7 @@ class BeamTracer3D:
                 for i in range(saved_ids.size)
             ],
             trajectory_species=species[saved_ids],
-            steps=int(host(steps).max()) if n else 0,
+            steps=int(steps_host.max()) if n else 0,
             current=np.asarray(particles.current, dtype=float).copy(),
             species=np.asarray(particles.species, dtype=np.int32).copy(),
             current_density=current_density,
