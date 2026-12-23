@@ -440,13 +440,13 @@ class BeamTracer3D:
         if self.relativistic:  # the kernel advances the proper velocities
             v_host = np.ascontiguousarray(proper_velocity(v_host, self.speed_of_light))
             inv_c2 = 1.0 / self.speed_of_light**2
-        qm_host = np.ascontiguousarray(particles.charge / particles.mass, dtype=float)
-        current = particles.current.astype(float)
-        dq_host = np.ascontiguousarray(np.sign(particles.charge) * np.abs(current))
+        charges, current = device(particles.charge), device(particles.current, float)
+        qm = charges / device(particles.mass)
+        dq = xp.sign(charges) * xp.abs(current)
         species = particles.species
         units = TraceUnits()
         if single:
-            units = TraceUnits.cells(mesh.h, tuple(mesh.origin), qm_host, dq_host)
+            units = TraceUnits.cells(mesh.h, tuple(mesh.origin), qm, dq)
         real = units.dtype
 
         x, v = xp.array(particles.position, dtype=float, order="C"), device(v_host)
@@ -467,9 +467,8 @@ class BeamTracer3D:
         start = xp.flatnonzero(status == _ALIVE).astype(xp.int64)
         save = self.save_trajectories
         saved_ids = np.arange(0, n, save) if save else np.zeros(0, int)
-        path_slot_host = np.full(n, -1, dtype=np.int64)
-        path_slot_host[saved_ids] = np.arange(saved_ids.size)
-        path_slot = device(path_slot_host)
+        path_slot = xp.full(n, -1, dtype=xp.int64)
+        path_slot[device(saved_ids)] = xp.arange(saved_ids.size)
         first = self._mesh_points(np.asarray(particles.position)[:, saved_ids])
         meshes, (fxs, fys, fzs), patch_int, patch_real = self._patch_arrays()
         magnetic = self.magnetic
@@ -504,8 +503,8 @@ class BeamTracer3D:
         nodes = int(patch_int[:, 6].sum())
         x = units.positions(x)
         v = v / units.speed if single else v
-        qm = device(qm_host * units.ratio if single else qm_host, real)
-        dq = device(dq_host / units.current if single else dq_host, real)
+        qm = device(qm * units.ratio if single else qm, real)
+        dq = device(dq / units.current if single else dq, real)
         fxs, fys, fzs = device(fxs, real), device(fys, real), device(fzs, real)
         patch_int_dev = device(patch_int)
         patch_real_dev = device(units.boxes(patch_real, 3), real)
@@ -595,17 +594,12 @@ class BeamTracer3D:
         if current_density is not None:
             current_density = np.stack([self._finalize(c) for c in current_density])
         hit_planes = []
+        species_dev = device(species)
         for p, position in enumerate(self.planes):
-            k, record = plane_records(hits[:, p], counts[:, p], units)
-            plane = PlaneHits(position)
-            plane.append(
-                record[0:3].copy(),
-                record[3:6].copy(),
-                current[k],
-                species[k],
-                record[6].astype(np.int8),
+            records = plane_records(
+                hits[:, p], counts[:, p], current, species_dev, units
             )
-            hit_planes.append(plane)
+            hit_planes.append(PlaneHits(position, *records))
         paths_host = host(paths).astype(float)
         if single:
             paths_host *= units.length

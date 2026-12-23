@@ -57,10 +57,15 @@ The trajectories are the compiled tracer's: one thread per trajectory, Pyccel wi
 the host, or its CUDA version on a GPU. `tracer_device="gpu"` (with CuPy installed, see
 [installation](/beamtracer/getting-started/installation/#a-cuda-gpu)) moves the arrays of a
 trace to the device once, runs the whole trace there and copies back the node charges,
-statuses and plane crossings; the field solve stays on the host. It traces in double
-precision, so the beam is the host's to round-off (a test checks the two against each other
-in 2D and 3D), and it needs what the compiled tracer needs: the solved field alone, without a
-magnetic or imposed field, charge changes or fragmentation.
+statuses and plane crossings; the field solve stays on the host. The GPU tracer needs what the
+compiled tracer needs: in 2D the solved field alone, without a magnetic or imposed field, charge
+changes or fragmentation.
+
+A GPU trace runs in single precision, in units of cells: the charge density and the plane
+crossings stay within about 10⁻⁴ of the host's, relative to their maximum (a test checks
+it in 2D and 3D). A trajectory that meets an electrode surface lying exactly on a mesh line
+can end a step earlier or later. `tracer_precision="float64"` gives the host's beam to
+round-off, at the speed below.
 
 The GPU matters where the NumPy tracer ran: with a magnetic field, charge changes or the
 current deposit, the trajectories are traced a step at a time in NumPy, which is 20 to 30
@@ -74,11 +79,11 @@ Blackwell at a load average of about 25):
 | 10⁵ | 7.5 s | 0.42 s | 0.096 s | 78x | 4.4x |
 | 10⁶ | 91 s | 3.3 s | 0.84 s | 108x | 3.9x |
 
-Against the compiled host tracer the gain is moderate because this GPU's float64 rate is 1/64
-of its float32 and below the 20 cores': the kernel is arithmetic-bound in double precision. It
-is a float64 GPU with a large memory and many threads, so it wins where the NumPy tracer is
-the alternative, and more so as the trajectories grow. `benchmarks/tracer_speed.py` times the
-three paths on the IBSimu cases.
+The GPU column is a float64 trace, timed before the single-precision one existed. Its gain over
+the compiled host tracer is moderate because this GPU's float64 rate is 1/64 of its float32
+and below the 20 cores'. The single-precision trace has no float64 operation in its steps;
+it has not been timed on a GPU yet. `benchmarks/tracer_speed.py` times all the paths on the
+IBSimu cases.
 
 ## Threads and ranks
 

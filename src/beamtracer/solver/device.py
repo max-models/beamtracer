@@ -134,12 +134,12 @@ class TraceUnits:
         cls,
         h: float,
         origin: tuple[float, ...],
-        charge_to_mass: np.ndarray,
-        current: np.ndarray,
+        charge_to_mass: Any,
+        current: Any,
     ) -> TraceUnits:
         """The single-precision units of a beam on a mesh of spacing ``h`` [m]."""
-        ratio = float(np.abs(charge_to_mass).max(initial=0.0))
-        largest = float(np.abs(current).max(initial=0.0))
+        ratio = float(abs(charge_to_mass).max()) if charge_to_mass.size else 0.0
+        largest = float(abs(current).max()) if current.size else 0.0
         return cls(
             np.float32, float(h), ratio**0.5 or 1.0, largest or 1.0,
             tuple(map(float, origin)),
@@ -194,7 +194,8 @@ def start_electrodes(
 
     As the kernels test the end of a step: from the sub-cells of the cells that touch an
     electrode (`BeamTracer._electrode_lookup`). Returns the electrode of every point (-1:
-    none) and the points in a sub-cell cut by a surface, left to the electrodes' own test.
+    none) and the points off the mesh or in a sub-cell cut by a surface, left to the
+    electrodes' own test.
     """
     module = array_module_of(cells)
     base = [
@@ -210,31 +211,43 @@ def start_electrodes(
             part = ((s[near] - i[near]) * parts).astype(np.int64)
             at = at * parts + module.clip(part, 0, parts - 1)
         found[near] = subcells[at]
+    # points off the mesh have no cell (one on a face may be off it by rounding)
+    for s, n in zip(index, cells.shape, strict=True):
+        found[(s < -1e-9) | (s > n + 1e-9)] = -2
     cut = module.flatnonzero(found == -2)
     found[cut] = -1
     return found, cut
 
 
-def plane_records(hits: Any, counts: Any, units: TraceUnits) -> tuple[Any, Any]:
-    """The crossings of one plane, on the host, in the order of the steps.
+def plane_records(
+    hits: Any, counts: Any, current: Any, species: Any, units: TraceUnits
+) -> tuple[np.ndarray, ...]:
+    """The crossings of one plane in the order of the steps, made on the device.
 
     Args:
         hits: The kernel's records ``(n, capacity, 8)`` of the plane.
         counts: The crossings of every trajectory, ``(n,)``.
+        current: The current of every trajectory, on the device of ``hits``.
+        species: The species of every trajectory, there too.
         units: The units of the records.
 
     Returns:
-        The trajectory of every crossing and its records ``(8, crossings)`` in SI units.
+        The points and velocities ``(3, crossings)`` in SI units, the currents, the
+        species and the directions (+1 or -1) of the crossings, on the host.
     """
     module = array_module_of(hits)
     k, c = module.nonzero(module.arange(hits.shape[1])[None, :] < counts[:, None])
     record = hits[k, c]
     # nonzero lists the trajectories in order, and the sort is stable
     order = module.argsort(record[:, 7].astype(np.int32), kind="stable")
-    k, record = k[order], record[order].T
-    if module is not np:
-        k, record = module.asnumpy(k), module.asnumpy(record)
-    record = record.astype(np.float64)
-    record[0:3] = units.points(record[0:3])
-    record[3:6] *= units.speed
-    return k, record
+    k, record = k[order], record[order].T.astype(np.float64)
+    columns = (
+        units.points(record[0:3]),
+        record[3:6] * units.speed,
+        current[k],
+        species[k].astype(np.int32),
+        record[6].astype(np.int8),
+    )
+    if module is np:
+        return columns
+    return tuple(module.asnumpy(module.ascontiguousarray(a)) for a in columns)

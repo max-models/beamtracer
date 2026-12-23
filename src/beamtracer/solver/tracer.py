@@ -1405,16 +1405,16 @@ class BeamTracer:
             """``array`` as the device's contiguous array (no copy on the host)."""
             return xp.ascontiguousarray(xp.asarray(array), dtype=dtype)
 
-        qm_host = np.ascontiguousarray(particles.charge / particles.mass, dtype=float)
-        current = particles.current.astype(float)
-        dq_host = np.ascontiguousarray(np.sign(particles.charge) * np.abs(current))
+        charges, current = device(particles.charge), device(particles.current, float)
+        qm = charges / device(particles.mass)
+        dq = xp.sign(charges) * xp.abs(current)
         species = particles.species
         units = TraceUnits()
         if single:
             # the radius is counted from the axis, not from the mesh's lower face
             y0 = 0.0 if mesh.cylindrical else mesh.logical_origin[1]
             origin = (mesh.logical_origin[0], y0, 0.0)
-            units = TraceUnits.cells(mesh.h, origin, qm_host, dq_host)
+            units = TraceUnits.cells(mesh.h, origin, qm, dq)
         real = units.dtype
 
         x = xp.array(particles.position, dtype=float, order="C")
@@ -1440,9 +1440,8 @@ class BeamTracer:
         save = self.save_trajectories
         saved_ids = np.arange(0, n, save) if save else np.zeros(0, int)
         # Pyccel takes no empty arrays: at least one path slot
-        path_slot_host = np.full(n, -1, dtype=np.int64)
-        path_slot_host[saved_ids] = np.arange(saved_ids.size)
-        path_slot = device(path_slot_host)
+        path_slot = xp.full(n, -1, dtype=xp.int64)
+        path_slot[device(saved_ids)] = xp.arange(saved_ids.size)
         first = self._project(np.asarray(particles.position)[:, saved_ids])
 
         _, meshes, fxs, fys, patch_int, patch_real = self._patch_arrays()
@@ -1466,8 +1465,8 @@ class BeamTracer:
 
         x = units.positions(x)
         v = v / units.speed if single else v
-        qm = device(qm_host * units.ratio if single else qm_host, real)
-        dq = device(dq_host / units.current if single else dq_host, real)
+        qm = device(qm * units.ratio if single else qm, real)
+        dq = device(dq / units.current if single else dq, real)
         fxs, fys = device(fxs, real), device(fys, real)
         patch_int_dev = device(patch_int)
         patch_real_dev = device(units.boxes(patch_real, 2), real)
@@ -1541,17 +1540,12 @@ class BeamTracer:
         charge = per_patch[0] if layout is None else layout.deposit_total(per_patch)
 
         hit_planes = []
+        species_dev = device(species)
         for p, position in enumerate(self.planes):
-            k, record = plane_records(hits[:, p], counts[:, p], units)
-            plane = PlaneHits(position)
-            plane.append(
-                record[0:3].copy(),
-                record[3:6].copy(),
-                current[k],
-                species[k],
-                record[6].astype(np.int8),
+            records = plane_records(
+                hits[:, p], counts[:, p], current, species_dev, units
             )
-            hit_planes.append(plane)
+            hit_planes.append(PlaneHits(position, *records))
         paths_host = host(paths).astype(float)
         if single:
             paths_host *= units.length
