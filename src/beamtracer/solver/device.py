@@ -17,10 +17,11 @@ from __future__ import annotations
 import functools
 import importlib
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
+from simgeometry.solid_records import scale_records
 
 __all__ = [
     "DEVICES",
@@ -168,6 +169,13 @@ class TraceUnits:
         """Points ``(3, n)`` in these units, back in [m]."""
         return x * self.length + self._column(x) if self.single else x
 
+    def solids(self, records: np.ndarray) -> np.ndarray:
+        """Records of solids (`simgeometry.solid_records`) in these units."""
+        if not self.single:
+            return records
+        x, y, z = self.origin
+        return scale_records(records, (x, y, z), self.length)
+
     def boxes(self, patch_real: np.ndarray, ndim: int) -> np.ndarray:
         """The patches' origins, spacings and extents ``(P, 3 ndim + 1)`` in these units."""
         if not self.single:
@@ -250,6 +258,19 @@ class KeptStart:
             for array in arrays:
                 array.flags.writeable = False
         return self._start
+
+    def order(self, steps: Any) -> None:
+        """Order the trajectories of the kept beam by their ``steps`` in the last trace.
+
+        The threads of a GPU run in groups of 32 that end with their longest trajectory:
+        neighbours of equal length leave none waiting. The longest come first, so that
+        none of them starts last.
+        """
+        if self._start is None:
+            return
+        active = self._start.active
+        longest_first = array_module_of(active).argsort(-steps[active])
+        self._start = replace(self._start, active=active[longest_first])
 
 
 def start_electrodes(

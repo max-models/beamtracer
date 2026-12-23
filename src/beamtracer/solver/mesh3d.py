@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 from methodcard import method
+from simgeometry.solid_records import RECORD_COLUMNS
 
 from beamtracer.solver.mesh import FaceCondition
 
@@ -41,6 +42,9 @@ class Electrode3D:
     inside: InsideFunction3D
     potential: float
     name: str = ""
+    #: The electrode as rows of numbers (`simgeometry.solid_records.solid_records`), with
+    #: which a GPU trace tests it in its kernel; empty for one that only ``inside`` describes.
+    records: tuple[tuple[float, ...], ...] = ()
 
 
 def _shift(
@@ -250,6 +254,23 @@ class IonOpticsMesh3D:
     def nodes(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Return the node coordinates as three ``(nx, ny, nz)`` arrays."""
         return tuple(np.meshgrid(self.x, self.y, self.z, indexing="ij"))  # type: ignore[return-value]
+
+    def solid_records(self) -> tuple[np.ndarray, np.ndarray]:
+        """The records of all electrodes and the electrode of every record.
+
+        In the order of the electrodes, so that the first record containing a point is the
+        electrode of `inside_solid`. Empty if one of the electrodes has no records.
+        """
+        rows: list[tuple[float, ...]] = []
+        owner: list[int] = []
+        for number, electrode in enumerate(self.electrodes):
+            if not electrode.records:
+                rows, owner = [], []
+                break
+            rows.extend(electrode.records)
+            owner.extend([number] * len(electrode.records))
+        records = np.array(rows, dtype=float).reshape(-1, len(RECORD_COLUMNS))
+        return records, np.array(owner, dtype=np.int64)
 
     def inside_solid(self, x: np.ndarray, y: np.ndarray, z: np.ndarray) -> np.ndarray:
         """Return the electrode index containing each point, or -1."""
