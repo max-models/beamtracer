@@ -139,8 +139,8 @@ column is float64, with the plane crossings sorted on the host:
 
 The GPU wins by two orders of magnitude over the NumPy tracer and by about four times over
 the compiled host tracer: its float64 rate is 0.55 TFLOP/s (1/64 of its float32), below the
-20 cores', so a double-precision trace is arithmetic-bound there. The 3D tracer gains less
-where the case is small: 1.3x the host's at 200 000 trajectories of `extraction3d` (173
+20 cores', so a double-precision trace is arithmetic-bound there. The
+float64 3D tracer gained less: 1.3x the host's at 200 000 trajectories of `extraction3d` (173
 steps, 55 000 nodes).
 
 The float32 trace was written for that limit: no float64 operation is left in its steps. On
@@ -151,6 +151,10 @@ float64 tracer before it; the fastest of 7 traces a run, the median of three alt
 |---|---|---|---|---|
 | `vlasov2d` | 100 000 | 90 ms | 10 ms | 8.8x |
 | `vlasov2d` | 1 000 000 | 895 ms | 86 ms | 10.4x |
-| `extraction3d` | 200 000 | 77 ms | 14 ms | 5.3x |
+| `extraction3d` | 200 000 | 96 ms | 5.1 ms | 19x |
 
-About 55 to 65 ms of the 86 are the kernel. Runs vary by 20% with the laptop's power limit.
+About 55 to 65 ms of the 86 are the kernel. The row of
+`extraction3d` is the median trace of the Vlasov iterations 2 to 6 instead, again of three
+alternating runs; the first trace of the beam takes 47 ms (121 ms before). It is one launch of the
+kernel, which tests the electrodes (two tubes) itself, with the trajectories ordered by their
+steps in the trace before (6.9 ms without the order). Runs vary by 20% with the laptop's power limit.

@@ -60,6 +60,9 @@ def trace_trajectories_3d(
     inv_c2: float,
     periodic_y: int,
     periodic_z: int,
+    solids: "float[:,:]",
+    solid_electrode: "int[:]",
+    n_solids: int,
 ) -> None:
     """Trace the ``active`` trajectories until they end, or reach a surface.
 
@@ -110,6 +113,10 @@ def trace_trajectories_3d(
     ``q/m (E + u x B / gamma)``, the positions move with ``u / gamma``, the Boris half steps
     are mpiparticles' ``relativistic_boris_update`` and the plane crossings record the
     velocity ``u / gamma``.
+
+    The records of the electrodes ``solids`` ``(n_solids, 12)``, each of the electrode
+    ``solid_electrode``, let the CUDA version decide the cut sub-cells itself; this version
+    ignores them and always returns the -2.
     """
     n_patches = patch_int.shape[0]
     nx = patch_int[n_patches - 1, 0]
