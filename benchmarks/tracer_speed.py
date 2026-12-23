@@ -1,16 +1,17 @@
-"""Time the three tracer paths on the IBSimu cases: NumPy, compiled CPU and CUDA GPU.
+"""Time the tracer paths on the IBSimu cases: NumPy, compiled CPU and CUDA GPU.
 
 The NumPy tracer is the reference of a run with a magnetic or imposed field, charge
 changes, fragmentation or the current deposit; the compiled tracer (Pyccel with OpenMP
-threads, or its CUDA version with ``--device gpu``) takes the solved field alone.
+threads, or its CUDA version, in float64 and float32) takes the solved field alone.
 
 Usage::
 
     python benchmarks/tracer_speed.py                     # all 2D cases, both devices
     python benchmarks/tracer_speed.py vlasov2d lens_cyl
     python benchmarks/tracer_speed.py --particles 1000000 --repeats 3
+    python benchmarks/tracer_speed.py vlasov2d --particles 1000000 --skip-numpy
 
-Each case is solved once; then the same particles are traced by the three paths, the
+Each case is solved once; then the same particles are traced by every path, the
 fastest of ``--repeats`` traces reported (the GPU needs a warm-up, so the first trace of
 each path is not timed). The table goes to stdout and to ``<out>/tracer_speed.json``.
 """
@@ -65,8 +66,10 @@ def timed(tracer: Any, particles: Any, repeats: int) -> float:
     return best
 
 
-def measure(name: str, scale: int, particles: int | None, repeats: int) -> dict:
-    """Solve a case once and time its three tracer paths on the same particles."""
+def measure(
+    name: str, scale: int, particles: int | None, repeats: int, numpy: bool = True
+) -> dict:
+    """Solve a case once and time its tracer paths on the same particles."""
     from beamtracer import BeamOptics
 
     case, nodes, h = load(name, scale, particles)
@@ -79,23 +82,26 @@ def measure(name: str, scale: int, particles: int | None, repeats: int) -> dict:
     beam, _ = model._particles(update=False)
     count = len(beam)
 
-    def trace(device: str, compiled: bool) -> float:
+    def trace(device: str, compiled: bool, precision: str = "float64") -> float:
         model.tracer.compiled = compiled
         model.tracer.device = device
+        model.tracer.precision = precision
         return timed(model.tracer, beam, repeats)
 
     times = {
-        "numpy": trace("cpu", False),
+        "numpy": trace("cpu", False) if numpy else float("nan"),
         "cpu": trace("cpu", True),
-        "gpu": trace("gpu", True),
+        "gpu64": trace("gpu", True),
+        "gpu32": trace("gpu", True, "float32"),
     }
     model.tracer.compiled = None
     model.tracer.device = "cpu"
+    model.tracer.precision = None
     row = {"case": name, "particles": count, "nodes": list(nodes), "seconds": times}
     print(
         f"{name:12s} {count:>9d} {times['numpy']:>12.3f} {times['cpu']:>10.3f} "
-        f"{times['gpu']:>10.3f} "
-        f"{times['numpy'] / times['gpu']:>8.0f}x {times['cpu'] / times['gpu']:>7.1f}x"
+        f"{times['gpu64']:>10.4f} {times['gpu32']:>10.4f} "
+        f"{times['gpu64'] / times['gpu32']:>8.1f}x {times['cpu'] / times['gpu32']:>7.1f}x"
     )
     return row
 
@@ -108,6 +114,9 @@ def main(argv: list[str] | None = None) -> int:
         "--scale", type=int, default=1, help="divide the cells by this factor"
     )
     parser.add_argument("--particles", type=int, default=None, help="trajectories")
+    parser.add_argument(
+        "--skip-numpy", action="store_true", help="leave out the slow NumPy tracer"
+    )
     parser.add_argument("--repeats", type=int, default=3, help="traces to time")
     parser.add_argument(
         "--out",
@@ -120,10 +129,11 @@ def main(argv: list[str] | None = None) -> int:
         args.cases = list(CASES)
     print(
         f"{'case':12s} {'trajectories':>9s} {'NumPy [s]':>12s} {'CPU [s]':>10s} "
-        f"{'GPU [s]':>10s} {'vs NumPy':>9s} {'vs CPU':>8s}"
+        f"{'GPU64 [s]':>10s} {'GPU32 [s]':>10s} {'64/32':>9s} {'CPU/32':>8s}"
     )
     rows = [
-        measure(case, args.scale, args.particles, args.repeats) for case in args.cases
+        measure(case, args.scale, args.particles, args.repeats, not args.skip_numpy)
+        for case in args.cases
     ]
     args.out.mkdir(parents=True, exist_ok=True)
     record = {

@@ -115,20 +115,22 @@ uv run python benchmarks/scaling.py plasma2d --particles 400000 --iterations 3
 uv run python benchmarks/scaling.py extraction3d --mode ranks --workers 1 2 4 --scale 2
 ```
 
-## The tracer's three paths
+## The tracer's paths
 
 `tracer_speed.py` times the trajectories alone: the NumPy tracer (the one of a magnetic or
 imposed field, charge changes or the current deposit), the compiled tracer on the host
 (Pyccel with `OMP_NUM_THREADS` threads) and, with `tracer_device="gpu"` (CuPy and a CUDA
-GPU), its CUDA version. The same particles are traced by the three, the fastest of
-`--repeats` traces reported:
+GPU), its CUDA version in float64 and in float32 (the default there, `tracer_precision`).
+The same particles are traced by every path, the fastest of `--repeats` traces reported;
+`--skip-numpy` leaves out the slow first one:
 
 ```bash
 OMP_NUM_THREADS=20 python benchmarks/tracer_speed.py vlasov2d --particles 1000000
 ```
 
 `vlasov2d`, 484 steps per trajectory, on an Arrow Lake laptop with an RTX PRO 4000 Blackwell
-(the minimum of alternating runs, load average about 25):
+(the minimum of alternating runs, load average about 25), before the float32 trace: the GPU
+column is float64, with the plane crossings sorted on the host:
 
 | Trajectories | NumPy | Pyccel, 20 threads | CUDA GPU | GPU vs NumPy | GPU vs Pyccel |
 |---|---|---|---|---|---|
@@ -140,3 +142,6 @@ the compiled host tracer: its float64 rate is 0.55 TFLOP/s (1/64 of its float32)
 20 cores', so a double-precision trace is arithmetic-bound there. The 3D tracer gains less
 where the case is small: 1.3x the host's at 200 000 trajectories of `extraction3d` (173
 steps, 55 000 nodes).
+
+The float32 trace was written for that limit: no float64 operation is left in its steps. It
+has not been timed on a GPU yet.

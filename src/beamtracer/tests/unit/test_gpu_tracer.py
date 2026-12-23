@@ -1,7 +1,7 @@
 """The GPU tracer (``device="gpu"``, the CUDA kernels through CuPy) against the host one.
 
 Both take the same steps: the same statuses, electrode hits, plane crossings and node
-charges, in double precision. The cases are the compiled tracer's (the planar extraction
+charges, in double precision; `test_single_precision.py` has the float32 trace. The cases are the compiled tracer's (the planar extraction
 of IBSimu's ``vlasov2d``) and a quarter of a 3D quadrupole. Everything here is skipped
 without CuPy and a CUDA GPU; the configuration's own checks run on any machine
 (`test_beam_optics.py`).
@@ -23,7 +23,8 @@ pytestmark = pytest.mark.skipif(
 
 
 def _run(config: BeamOpticsConfig, device: str) -> BeamOptics:
-    config = config.replace(tracer_device=device)
+    precision = "float64"
+    config = config.replace(tracer_device=device, tracer_precision=precision)
     return BeamOptics(config).run()
 
 
@@ -37,7 +38,7 @@ def test_planar_extraction_agrees_with_the_host_tracer() -> None:
 def test_kept_trajectories_agree_with_the_host_tracer() -> None:
     """The GPU keeps the trajectories of every n-th particle, grown buffers and all."""
     config = _planar(save_trajectories=7)
-    model = BeamOptics(config.replace(tracer_device="gpu"))
+    model = BeamOptics(config.replace(tracer_device="gpu", tracer_precision="float64"))
     model.tracer._capacity = (1, 8)  # forces the repeat with larger buffers
     gpu = model.run()
     host = _run(config, "cpu")
