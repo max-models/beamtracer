@@ -15,6 +15,7 @@ from cunumpy.kernel_testing import emulation_compiler, run_in_fake_cupy_subproce
 
 from beamtracer import BeamOptics, BeamOpticsConfig, RefinementParams, Solenoid
 from beamtracer.solver.device import (
+    KeptStart,
     TraceUnits,
     gpu_available,
     start_electrodes,
@@ -154,3 +155,22 @@ def test_a_start_off_the_mesh_is_left_to_the_exact_test() -> None:
     found, cut = start_electrodes(index, cells, subcells, 4)
     np.testing.assert_array_equal(found, [5, -1, -1])
     np.testing.assert_array_equal(cut, [1])
+
+
+def test_a_beam_is_moved_to_the_device_once_and_not_changed_in_place() -> None:
+    beam = BeamOptics(_planar())._particles(update=False)[0]
+    made = []
+
+    def make():
+        made.append(None)
+        return object()
+
+    kept = KeptStart()
+    start = kept.get(beam, (True,), make)
+    assert kept.get(beam, (True,), make) is start
+    with pytest.raises(ValueError, match="read-only"):
+        beam.current[0] = 1.0
+    assert kept.get(beam, (False,), make) is not start  # other settings
+    beam.current = 2.0 * beam.current
+    kept.get(beam, (False,), make)
+    assert len(made) == 3

@@ -143,5 +143,14 @@ the compiled host tracer: its float64 rate is 0.55 TFLOP/s (1/64 of its float32)
 where the case is small: 1.3x the host's at 200 000 trajectories of `extraction3d` (173
 steps, 55 000 nodes).
 
-The float32 trace was written for that limit: no float64 operation is left in its steps. It
-has not been timed on a GPU yet.
+The float32 trace was written for that limit: no float64 operation is left in its steps. On
+the same GPU, whole traces of a beam traced before (as in a Vlasov iteration), against the
+float64 tracer before it; the fastest of 7 traces a run, the median of three alternating runs:
+
+| Case | Trajectories | float64, before | float32 | Speedup |
+|---|---|---|---|---|
+| `vlasov2d` | 100 000 | 90 ms | 10 ms | 8.8x |
+| `vlasov2d` | 1 000 000 | 895 ms | 86 ms | 10.4x |
+| `extraction3d` | 200 000 | 77 ms | 14 ms | 5.3x |
+
+About 55 to 65 ms of the 86 are the kernel. Runs vary by 20% with the laptop's power limit.
