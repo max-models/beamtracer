@@ -120,7 +120,8 @@ runs on one thread, so it scales with ranks only; the 3D GPU tracer needs a sing
   and transverse temperatures, quasi-random Sobol velocities); `ParticleBeam` takes
   trajectories from another simulation.
 - **Magnetic field**: `solenoids` or a measured `axial_field`, expanded off the axis to
-  `field_order`.
+  `field_order`; [Beam transport](/beamtracer/examples/beam-transport/) checks both, and the
+  compensation below, against the envelope equation.
 - **Field maps**: `field_map={"file": "magnets.nc"}` adds an imposed E and/or B from a
   netCDF field map (`plasma_data.FieldMap`) to the solved field and the solenoids, in planar
   or cylindrical geometry. The layout (`b_field_<i>` in T, `e_field_<i>` in V/m on

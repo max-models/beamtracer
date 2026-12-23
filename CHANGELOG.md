@@ -16,6 +16,9 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Tutorial "Beam transport": `BeamOptics` run directly with `SpaceChargeCompensation`, `Solenoid`,
+  `AxialField`, `ChargeChangingParams`, one round of `NeutralizerChannel`'s coupling and a potential
+  given as an expression, each checked against a formula.
 - `benchmarks/scaling.py`: strong scaling of a run, its traces and its field solves over
   OpenMP threads or MPI ranks.
 - The `sum_slabs` kernel (Pyccel, NumPy, CUDA) adds up the threads' charge grids on all
