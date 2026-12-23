@@ -98,7 +98,7 @@ The traces scale; the field solve does not yet. Every rank solves the whole fiel
 with `field_backend="petsc"`, and of the multigrid solve only the cycle runs on threads. A 3D
 run on a fine mesh is therefore best on one rank per node with many threads, a 2D run with
 many trajectories on either. The NumPy tracer (a magnetic or imposed field, charge changes)
-runs on one thread, so it scales with ranks only; the GPU tracer needs a single rank.
+runs on one thread, so it scales with ranks only; the 3D GPU tracer needs a single rank.
 
 ## The configuration
 
