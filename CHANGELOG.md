@@ -5,6 +5,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- `Field` comes from patchwork, which holds the fields of the former `mpifield` package.
+
 ### Fixed
 
 - `Duct.trace` draws the product of a reionization with the channel rates

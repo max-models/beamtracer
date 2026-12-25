@@ -26,7 +26,7 @@ import numpy as np
 import scope_profiler as sp
 from maybempi import MPI
 from methodcard import method
-from mpifield import Field
+from patchwork import Field
 from plasma_data import FieldMap, RunOutput, provenance
 from scipy import constants
 from simgeometry.solid_records import solid_records
@@ -920,7 +920,7 @@ class BeamOptics(RunOutput):
 
     @property
     def potential_field(self) -> Field:
-        """Return the potential [V] as a `mpifield.Field` on the nodes.
+        """Return the potential [V] as a `patchwork.Field` on the nodes.
 
         It is zero before the run.
         """
@@ -931,7 +931,7 @@ class BeamOptics(RunOutput):
     def charge_density(self) -> Field:
         """Return the beam's (compensated) charge density [C/m^3].
 
-        A `mpifield.Field` on the nodes, zero before the run.
+        A `patchwork.Field` on the nodes, zero before the run.
         """
         data = (
             np.zeros(self.mesh.shape)
