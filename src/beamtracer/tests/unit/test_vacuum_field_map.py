@@ -151,6 +151,58 @@ def test_trajectories_converge_with_the_maps_spacing(solved: BeamOptics) -> None
     assert default < 1e-12
 
 
+def test_particles_next_to_a_surface_read_the_solvers_field(
+    solved: BeamOptics,
+) -> None:
+    """Along the rim of the holes and grazing a face of the middle plate."""
+    angle = np.linspace(0.0, 2.0 * np.pi, 12, endpoint=False)
+    rim = np.stack([np.zeros(12), 1.55e-3 * np.cos(angle), 1.55e-3 * np.sin(angle)])
+    speed = np.sqrt(2 * 1000.0 * constants.e / MASS)
+    along = np.zeros((3, 12))
+    along[0] = speed
+    face = np.stack(
+        [np.full(12, 5.45e-3), np.full(12, -3e-3), np.linspace(-2e-3, 2e-3, 12)]
+    )
+    across = np.zeros((3, 12))
+    across[0], across[1] = 0.01 * speed, speed
+    field_map = BeamOptics(einzel()).vacuum_field_map()
+
+    for position, velocity, step in ((rim, along, 1e-4), (face, across, 2e-5)):
+        markers = Markers(
+            position, velocity, np.ones(12), np.zeros(12, dtype=int), ("+",)
+        )
+        ends = []
+        for electric in (field_map, lambda p: np.stack(solved.electric_field_at(*p))):
+            region = FieldRegion(
+                walls=[],
+                exit=LENGTH,
+                mass=MASS,
+                electric=electric,
+                step=step,
+                max_steps=200,
+            )
+            result = region.trace(markers)
+            ends.append(np.concatenate([result.exit.position, result.lost.position], 1))
+        assert ends[0].shape == (3, 12)
+        np.testing.assert_allclose(ends[0], ends[1], rtol=0.0, atol=1e-12)
+
+
+def test_the_vacuum_solve_gets_no_beam(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The solve behind the map has no beams, whatever its iteration count."""
+    beam = BeamSpecies3D("H+", 100.0, centre=(0.5e-3, 0.0, 0.0), size=(1e-3, 1e-3))
+    model = BeamOptics(einzel(beams=[beam]))
+    solves = []
+    run = BeamOptics.run
+
+    def record(self: BeamOptics) -> BeamOptics:
+        solves.append(self.config.beams)
+        return run(self)
+
+    monkeypatch.setattr(BeamOptics, "run", record)
+    model.vacuum_field_map()
+    assert solves == [[]]
+
+
 def test_a_refined_box_is_exact_away_from_its_faces() -> None:
     """With half the finest cell as spacing."""
     box = RefinementParams(1, (4e-3, -2e-3, -2e-3), (8e-3, 2e-3, 2e-3))

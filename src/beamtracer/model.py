@@ -919,7 +919,9 @@ class BeamOptics(RunOutput):
         config = self.config
         mesh = self.mesh
         if not isinstance(mesh, IonOpticsMesh3D):
-            raise ValueError("vacuum_field_map needs a 3D grid")
+            raise ValueError(
+                "vacuum_field_map needs a 3D grid: the map is Cartesian (x, y, z)"
+            )
         if any(mesh.periodic):
             raise ValueError(
                 "vacuum_field_map does not take periodic walls: a FieldMap does not wrap"
