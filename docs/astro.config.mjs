@@ -31,6 +31,7 @@ export default defineDocs({
 			'beamtracer.solver.fragmentation': 'Fragmentation',
 			'beamtracer.neutralizer': 'Neutralizer',
 			'beamtracer.beamline': 'Beamline',
+			'beamtracer.particles': 'Particles',
 			'beamtracer.apertures': 'Apertures',
 			'beamtracer.steering': 'Steering',
 			'beamtracer.neighbours': 'Neighbours',
@@ -136,11 +137,13 @@ export default defineDocs({
 				{ label: 'Duct', slug: 'examples/beamline-duct' },
 				{ label: 'Calorimeter', slug: 'examples/beamline-calorimeter' },
 				{ label: 'Whole beamline', slug: 'examples/beamline' },
+				{ label: 'Beam particles', slug: 'example-scripts/beam-particles' },
 				{
 					label: 'Equations',
 					collapsed: true,
 					items: [
 						{ label: 'Beamline', link: '/numerics/beamline/' },
+						{ label: 'Particles', link: '/numerics/particles/' },
 						{ label: 'Apertures', link: '/numerics/apertures/' },
 						{ label: 'Steering', link: '/numerics/steering/' },
 						{ label: 'Neighbours', link: '/numerics/neighbours/' },

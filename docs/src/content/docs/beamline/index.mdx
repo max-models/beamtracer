@@ -57,6 +57,28 @@ The free path of a neutral in the duct gas:
 
 <MethodCard name="beamtracer.beamline.Duct" headingLevel={3} />
 
+## Single particles
+
+A marker is a steady stream; a particle code needs single particles at given times.
+`beamtracer.particles.draw_particles` draws what the markers emit in a time window, as a
+Poisson process, and `TimedParticles.to_markers` makes markers again from those that cross a
+plane, each at its own time (`TimedParticles.crossing` where no field acts):
+
+```python
+from beamtracer.particles import draw_particles
+
+particles = draw_particles(markers, mass=mass, duration="300 ns")
+# at the plane x = 1 m, the particles that arrive between 420 and 570 ns
+back = particles.crossing(1.0).to_markers(150e-9, start=420e-9)
+```
+
+The [beam particles](/beamtracer/example-scripts/beam-particles/) script shows the
+fluctuations and the arrival at a plane.
+
+<MethodCard name="beamtracer.particles.draw_particles" headingLevel={3} />
+
+<MethodCard name="beamtracer.particles.TimedParticles" headingLevel={3} />
+
 The equations of every piece are on the [beamline equations](/beamtracer/numerics/beamline/)
 page.
 
