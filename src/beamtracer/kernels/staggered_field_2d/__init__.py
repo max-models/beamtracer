@@ -1,6 +1,6 @@
 """The staggered_field_2d kernel of the tracer.
 
-Pyccel, NumPy, CUDA and Metal versions with the same arguments.
+Pyccel, NumPy and CUDA versions with the same arguments.
 
 The electric field held on the edges between nodes, interpolated bilinearly at points.
 
