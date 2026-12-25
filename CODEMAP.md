@@ -16,6 +16,7 @@ extra, in tests and examples that compare its PIC results with `BeamOptics`.
 src/beamtracer/
   __init__.py          public API: BeamOptics, BeamOpticsConfig and the config sections
   model.py             BeamOptics: builds mesh, fields and tracer from the config, runs, results
+                       (and `vacuum_field_map`, the 3D electrodes' field without the beam)
   config.py            BeamOpticsConfig and its sections (beams, plasma, solenoids, ...)
   sections.py          grid, field walls, electrodes (shared config-file form with picnic)
   beamline.py          after the accelerator: Markers, ApertureGrid, Duct, FieldRegion, Calorimeter
@@ -71,7 +72,7 @@ scripts/check_pypi_dependencies.py   CI check that main uses PyPI dependencies o
 | `GridParams`, `FieldBCs`, `FieldBoundaryCondition`, `ObjectParams`, `ShapeParams` | `sections.py` | Grid (2D/3D, cartesian/cylindrical, graded x via `x_spacing`), face conditions (Dirichlet/Neumann, expressions via `SymbolicSpaceFunction` or tabulated `FaceProfile`), electrodes as simgeometry shapes at a potential. |
 | `BeamSpecies`, `BeamSpecies3D`, `ParticleBeam` | `config.py` | A beam emitted from a line (2D), from a surface (3D), or given trajectory by trajectory. |
 | `ExtractionPlasma`, `NegativeExtractionPlasma` | `config.py` | Boltzmann electrons (positive-ion extraction) or Boltzmann positive ions (negative-ion extraction). |
-| `BeamOptics` | `model.py` | The model. `__init__` builds the mesh, imposed fields and tracer; `run()` calls `vlasov_iterate`; results: `potential`, `state`, `beam_moments(x)`, `state_moments(x, state)`, `plane(x)`, `surface_fields`, `electric_field_at`, `trajectories`, `dataset()`, `write_files()`, `charge_tallies`. |
+| `BeamOptics` | `model.py` | The model. `__init__` builds the mesh, imposed fields and tracer; `run()` calls `vlasov_iterate`; results: `potential`, `state`, `beam_moments(x)`, `state_moments(x, state)`, `plane(x)`, `surface_fields`, `electric_field_at`, `vacuum_field_map`, `trajectories`, `dataset()`, `write_files()`, `charge_tallies`. |
 | `IonOpticsMesh`, `IonOpticsMesh3D` | `solver/mesh.py`, `mesh3d.py` | Node grid of spacing `h`, electrode classification, wall distances (16 bisection steps, units of `h/65535`, fractions at least `1e-3`), graded x mapping (`logical_x`, `index_x`). |
 | `IonOpticsPoisson` | `solver/poisson.py` | `solve(rho, plasma=..., initial=..., fixed_region=...)`; Newton for the Boltzmann term; backends `lu`, `petsc`, `amg`, `multigrid`, `auto` through patchwork's `NodalPoisson`. |
 | `StaggeredElectricField`, `PatchedElectricField(3D)` | `solver/fields.py`, `refinement*.py` | E on edges between nodes, interpolated at points; the patched one picks the finest patch. |
