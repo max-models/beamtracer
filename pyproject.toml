@@ -85,6 +85,8 @@ optional-dependencies.test = [
   "pyccel>2.0",
   "pytest",
   "pytest-cov",
+  # the grids' magnets in the tests of beamtracer.magnets
+  "simgeometry[magnets]",
 ]
 urls.Source = "https://github.com/max-models/beamtracer"
 
