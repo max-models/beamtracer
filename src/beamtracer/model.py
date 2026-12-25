@@ -987,7 +987,7 @@ class BeamOptics(RunOutput):
             source="beamtracer BeamOptics.vacuum_field_map",
         )
         field_map.dataset.attrs["electrodes"] = json.dumps(
-            {name: float(obj.bc_value) for name, obj in config.objects.items()}
+            {electrode.name: electrode.potential for electrode in mesh.electrodes}
         )
         field_map.dataset.attrs["extent"] = np.array(
             [bound for a in axes for bound in (a[0], a[-1])]
