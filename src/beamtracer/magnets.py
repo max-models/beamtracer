@@ -62,7 +62,12 @@ def magnet_field_map(
     """
     low, high = np.asarray(lower, float), np.asarray(upper, float)
     step = np.broadcast_to(np.asarray(spacing, float), (3,))
-    if low.shape != (3,) or high.shape != (3,) or not np.all(low < high):
+    if (
+        low.shape != (3,)
+        or high.shape != (3,)
+        or not np.all(np.isfinite([low, high]))
+        or not np.all(low < high)
+    ):
         raise ValueError(
             f"the box needs (x, y, z) with lower < upper: {lower}, {upper}"
         )
@@ -107,14 +112,16 @@ def field_integrals(
         spacing: The largest distance [m] between the samples (trapezoidal rule).
     """
     lines = np.atleast_2d(np.asarray(points, float))
-    if lines.ndim != 2 or lines.shape[1] != 2:
-        raise ValueError(f"points must be (N, 2) of (y, z), got {np.shape(points)}")
+    if lines.ndim != 2 or lines.shape[1] != 2 or not np.all(np.isfinite(lines)):
+        raise ValueError(f"points must be finite (N, 2) of (y, z), got {points}")
     if not x_min < x_max:
         raise ValueError(f"the integral needs x_min < x_max, got {x_min}, {x_max}")
     if not spacing > 0.0:
         raise ValueError(f"spacing must be positive, got {spacing}")
     if field_map.dims != _AXES or field_map.frame != "cartesian":
         raise ValueError("field_integrals needs a 3D cartesian map")
+    if not len(lines):
+        return np.zeros((0, 2))
     ends = np.array([[x_min, *lines.min(axis=0)], [x_max, *lines.max(axis=0)]])
     for axis, name in enumerate(_AXES):
         nodes = field_map.dataset[name].values
@@ -161,8 +168,8 @@ def magnet_kicks(
         integrals: ``(N, 2)`` from `field_integrals` [T m].
     """
     values = np.atleast_2d(np.asarray(integrals, float))
-    if values.ndim != 2 or values.shape[1] != 2:
-        raise ValueError(f"integrals must be (N, 2), got {np.shape(integrals)}")
+    if values.ndim != 2 or values.shape[1] != 2 or not np.all(np.isfinite(values)):
+        raise ValueError(f"integrals must be finite (N, 2), got {integrals}")
     if not box_length > 0.0:
         raise ValueError(f"box_length must be positive, got {box_length}")
     kicks = np.zeros_like(values)

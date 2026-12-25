@@ -219,9 +219,11 @@ def test_a_symmetry_plane_refuses_a_field_that_breaks_it(plane):
             return np.outer(self.b, np.ones(points.shape[1]))
 
     normal = 1 if plane == "y_min" else 2
-    breaking, mirrored = np.zeros(3), np.zeros(3)
-    breaking[0] = mirrored[normal] = 1e-3
-    for b, fails in ((breaking, True), (mirrored, False)):
+    # both tangential components break the mirror, the normal one obeys it
+    cases = [(axis, axis != normal) for axis in range(3)]
+    for axis, fails in cases:
+        b = np.zeros(3)
+        b[axis] = 1e-3
         params = FieldMapParams(field_map=_map(Uniform(b)))
         config = _channel(1.0, symmetry=(plane,), field_map=params)
         if fails:
@@ -258,6 +260,13 @@ def test_bad_arguments_raise():
         magnet_kicks(None, 1.0, np.ones((2, 3)))
     with pytest.raises(ValueError, match="box_length"):
         magnet_kicks(None, 0.0, np.ones((1, 2)))
+    with pytest.raises(ValueError, match="integrals"):
+        magnet_kicks(None, 1.0, [[np.nan, 0.0]])
+    with pytest.raises(ValueError, match="points"):
+        field_integrals(field_map, [[np.nan, 0.0]], 0.0, 1e-3, 1e-3)
+    with pytest.raises(ValueError, match="lower < upper"):
+        magnet_field_map(rows, (0, 0, 0), (np.inf, 1, 1), 0.1)
+    assert field_integrals(field_map, np.zeros((0, 2)), 0.0, 1e-3, 1e-3).shape == (0, 2)
 
 
 def test_a_component_without_a_response_raises():
@@ -268,29 +277,45 @@ def test_a_component_without_a_response_raises():
         magnet_kicks(response, 1e-3, [[0.0, 1e-5]])
 
 
-def _plate(relativistic: bool = False) -> BeamOpticsConfig:
-    """Electrons from a wall at 0 V onto a plate at 500 V across the channel."""
+def _plate(relativistic: bool = False, voltage: float = 500.0) -> BeamOpticsConfig:
+    """Electrons from a wall at 0 V onto a plate at ``voltage`` across the channel."""
     plate = ObjectParams(
         type="cuboid",
         midpoint=(7.5e-3, 0.0, 0.0),
         side_lengths=(1e-3, 6e-3, 6e-3),
         bc_type="dirichlet",
-        bc_value=500.0,
+        bc_value=voltage,
     )
     return replace(
         _channel(-1.0, relativistic=relativistic),
         objects={"grid": plate},
-        bcs_field=FieldBCs(DIRICHLET(0.0), DIRICHLET(500.0), *[NEUMANN] * 4),
+        bcs_field=FieldBCs(DIRICHLET(0.0), DIRICHLET(voltage), *[NEUMANN] * 4),
     )
 
 
-@pytest.mark.parametrize("relativistic", [False, True])
-def test_the_electrons_power_on_a_grid_is_current_times_voltage(relativistic):
-    model = BeamOptics(_plate(relativistic))
+@pytest.mark.parametrize(
+    ("relativistic", "voltage"), [(False, 500.0), (True, 500.0), (True, 2e5)]
+)
+def test_the_electrons_power_on_a_grid_is_current_times_voltage(relativistic, voltage):
+    model = BeamOptics(_plate(relativistic, voltage))
     model.run()
     current = 1e-6 * np.pi * 0.3e-3**2
-    assert model.electrode_power("grid") == pytest.approx(current * 1500.0, rel=0.03)
+    expected = current * (voltage + 1000.0)
+    assert model.electrode_power("grid") == pytest.approx(expected, rel=0.03)
     assert model.electrode_power("grid", "e") == model.electrode_power("grid")
+
+
+def test_the_power_of_each_species():
+    """A doubly charged species gains twice the energy at half the particle rate."""
+    heavy = replace(_species(-1.0), name="X--", charge=-2.0, mass=16.0)
+    model = BeamOptics(replace(_plate(), beams=[_species(-1.0), heavy]))
+    model.run()
+    current = 1e-6 * np.pi * 0.3e-3**2
+    electrons = model.electrode_power("grid", "e")
+    ions = model.electrode_power("grid", "X--")
+    assert electrons == pytest.approx(current * 1500.0, rel=0.03)
+    assert ions == pytest.approx(current * (500.0 + 1000.0 / 2.0), rel=0.03)
+    assert model.electrode_power("grid") == pytest.approx(electrons + ions, rel=1e-12)
 
 
 def test_electrode_power_of_what_is_not_there():
