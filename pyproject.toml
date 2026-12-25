@@ -34,7 +34,7 @@ dependencies = [
   "numpy",
   # the field solve (NodalPoisson, shared with picnic) and the potential and charge
   # density on the nodes (Field)
-  "patchwork-amr>=0.2.0",
+  "patchwork-amr>=0.3.0",
   # the units helpers (plasma_params.units)
   "plasma-params",
   # the charge-state transitions of a fast beam (ChargeChanging)
