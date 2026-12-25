@@ -896,6 +896,104 @@ class BeamOptics(RunOutput):
         """
         return self.state.electric(x, y, *z)  # pyright: ignore[reportCallIssue]
 
+    def vacuum_field_map(self, spacing: float | None = None) -> FieldMap:
+        """Return the electrodes' field without the beam as a `plasma_data.FieldMap`.
+
+        For a particle code that computes the space charge itself. The grid, walls,
+        electrodes and refinement boxes are solved again without beams, so the model
+        need not have run; with MPI the call is collective. ``spacing`` [m] is the
+        largest node spacing of the map (default: half the grid's). With the default
+        and no refinement the map is the field the tracer integrates, to round-off,
+        next to the electrodes too: the nodes inside them hold the solver's own edge
+        fields. With refinement boxes give at most half the finest cell; the tracer's
+        field jumps at their faces, which the map smooths over one spacing.
+
+        The map has ``e_field_x``, ``e_field_y`` and ``e_field_z`` on ``(x, y, z)``,
+        over the grid and, beyond its symmetry planes, the mirrored half. Its attributes
+        ``electrodes`` (JSON, name to potential [V]) and ``extent`` (``x``, ``y``, ``z``
+        lower and upper [m]) say what it holds.
+
+        Only for 3D grids, without a plasma, periodic walls, adaptive refinement,
+        solenoids, an axial field, a field map or uniform fields.
+        """
+        config = self.config
+        mesh = self.mesh
+        if not isinstance(mesh, IonOpticsMesh3D):
+            raise ValueError("vacuum_field_map needs a 3D grid")
+        if any(mesh.periodic):
+            raise ValueError(
+                "vacuum_field_map does not take periodic walls: a FieldMap does not wrap"
+            )
+        refused = {
+            "plasma": (config.plasma, "the field with a plasma is not a vacuum field"),
+            "adaptive_refinement": (
+                config.adaptive_refinement,
+                "its boxes follow the beam; give fixed refinement boxes",
+            ),
+            **{
+                name: (
+                    getattr(config, name),
+                    "the map holds the electrodes' field only; give other fields to the "
+                    "code that reads it",
+                )
+                for name in ("solenoids", "axial_field", "field_map", "uniform_fields")
+            },
+        }
+        for name, (value, reason) in refused.items():
+            if value:
+                raise ValueError(f"vacuum_field_map does not take {name}: {reason}")
+        spacing = 0.5 * mesh.h if spacing is None else float(spacing)
+        if not spacing > 0.0:
+            raise ValueError(f"spacing must be positive, got {spacing}")
+
+        vacuum = BeamOptics(
+            config.replace(
+                beams=[],
+                compensation=[],
+                self_magnetic_field=False,
+                diagnostic_planes=[],
+                save_trajectories=0,
+                iterations=1,
+                coarse_particles=1.0,
+                tracer_device="cpu",
+                tracer_precision=None,
+            ),
+            comm=self.comm,
+        ).run()
+
+        axes, folded, signs = [], [], []
+        for axis, plane in enumerate((None, "y_min", "z_min")):
+            lower, upper = mesh.origin[axis], mesh.upper[axis]
+            intervals = max(1, int(np.ceil((upper - lower) / spacing - 1.0e-9)))
+            nodes = np.linspace(lower, upper, intervals + 1)
+            if plane in mesh.symmetry_planes:
+                nodes = np.concatenate([2.0 * lower - nodes[:0:-1], nodes])
+                folded.append(lower + np.abs(nodes - lower))
+                signs.append(np.where(nodes < lower, -1.0, 1.0))
+            else:
+                folded.append(nodes)
+                signs.append(np.ones(nodes.size))
+            axes.append(nodes)
+        shape = tuple(a.size for a in axes)
+        points = np.meshgrid(*folded, indexing="ij")
+        field = vacuum.electric_field_at(*(p.ravel() for p in points))
+        components = {}
+        for axis, (name, values) in enumerate(zip("xyz", field, strict=True)):
+            sign = signs[axis].reshape([-1 if a == axis else 1 for a in range(3)])
+            components[f"e_field_{name}"] = values.reshape(shape) * sign
+        field_map = FieldMap.from_arrays(
+            dict(zip("xyz", axes, strict=True)),
+            components,
+            source="beamtracer BeamOptics.vacuum_field_map",
+        )
+        field_map.dataset.attrs["electrodes"] = json.dumps(
+            {name: float(obj.bc_value) for name, obj in config.objects.items()}
+        )
+        field_map.dataset.attrs["extent"] = np.array(
+            [bound for a in axes for bound in (a[0], a[-1])]
+        )
+        return field_map
+
     def surface_fields(self) -> dict[str, float]:
         """Return the largest ``|E|`` [V/m] on the surface of every electrode, by name (2D).
 

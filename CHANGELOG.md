@@ -20,6 +20,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `BeamOptics.vacuum_field_map()` writes the field of 3D electrodes without the beam as a
+  `plasma_data.FieldMap`, for particle codes that compute the space charge themselves.
 - Tutorial "Beam transport": `BeamOptics` run directly with `SpaceChargeCompensation`, `Solenoid`,
   `AxialField`, `ChargeChangingParams`, one round of `NeutralizerChannel`'s coupling and a potential
   given as an expression, each checked against a formula.
