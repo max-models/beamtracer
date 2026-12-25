@@ -191,6 +191,8 @@ def draw_particles(
     emitting = power > 0.0
     if not np.all(np.isfinite(energy[emitting]) & (energy[emitting] > 0.0)):
         raise ValueError("a marker with power needs a finite velocity that is not 0")
+    if not np.all(np.isfinite(markers.position[:, emitting])):
+        raise ValueError("a marker with power needs a finite position")
     mean = np.zeros_like(power)
     mean[emitting] = power[emitting] / energy[emitting] * duration / weight
     rng = np.random.default_rng(seed)

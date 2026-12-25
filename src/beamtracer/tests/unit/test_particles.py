@@ -221,7 +221,10 @@ def test_weight(recwarn):
     markers = beam()
     real = draw_particles(markers, mass=MASS, duration=DURATION)
     fine = draw_particles(markers, mass=MASS, duration=DURATION, weight=0.5)
+    draw_particles(markers, mass=MASS, duration=DURATION, weight=1.0)
     assert not recwarn.list
+    with pytest.warns(UserWarning, match="exaggerates"):
+        draw_particles(markers, mass=MASS, duration=DURATION, weight=1.01)
     assert len(fine) == pytest.approx(2 * len(real), rel=0.03)
     with pytest.warns(UserWarning, match="exaggerates"):
         heavy = draw_particles(markers, mass=MASS, duration=DURATION, weight=10.0)
@@ -267,6 +270,22 @@ def test_power_without_velocity(speed):
     markers = Markers(np.zeros((3, 1)), [[speed], [0], [0]], 1.0, 1)
     with pytest.raises(ValueError, match="velocity"):
         draw_particles(markers, mass=MASS, duration=1e-9)
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf])
+def test_power_without_position(bad):
+    markers = Markers([[0.0], [bad], [0.0]], [[1e6], [0], [0]], 1e-3, 1)
+    with pytest.raises(ValueError, match="position"):
+        draw_particles(markers, mass=MASS, duration=1e-9)
+
+
+def test_marker_without_power_needs_no_position():
+    markers = Markers(
+        [[0.0, np.nan], [0, 0], [0, 0]], [[1e6, 0.0], [0, 0], [0, 0]], [1e-3, 0.0], 1
+    )
+    particles = draw_particles(markers, mass=MASS, duration=1e-9)
+    assert len(particles) > 0
+    assert np.all(particles.position == 0.0)
 
 
 def test_seed():
