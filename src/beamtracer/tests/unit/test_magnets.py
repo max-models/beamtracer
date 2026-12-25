@@ -141,6 +141,45 @@ def test_the_integrals_of_neighbouring_rows_are_opposite_and_converge():
     assert errors[1] < 0.05
 
 
+def test_the_kicks_of_neighbouring_rows_are_opposite():
+    response = steering_response(
+        lambda values: _channel(
+            1.0,
+            uniform_fields=[
+                UniformField(
+                    (BOX[0], -2e-3, -2e-3),
+                    (BOX[1], 2e-3, 2e-3),
+                    magnetic=(0.0, values["B_y"], 0.0),
+                )
+            ]
+            if values["B_y"]
+            else [],
+        ),
+        {"B_y": 4e-3},
+        plane=EXIT,
+    )
+    field_map = _map(MagnetRows(0.02))
+    integrals = field_integrals(
+        field_map, [[0.0, 0.0], [PITCH, 0.0]], 0.0, EXIT, 0.1e-3
+    )
+    kicks = magnet_kicks(response, BOX[1] - BOX[0], integrals)
+    assert abs(kicks[0, 1]) > 1e-3
+    assert kicks[1, 1] == pytest.approx(-kicks[0, 1], rel=0.01)
+
+
+def test_the_integral_starts_at_x_min():
+    """A start beyond the map's own, on both sides of the sheet, in closed form."""
+    rows = MagnetRows(0.02)
+    field_map = _map(rows, 0.1e-3, x=(0.0, 30e-3))
+    for start in (0.5e-3, 2e-3):
+        # B_y = +b e^{kX} before the sheet, -b e^{-kX} behind it
+        before = np.exp(-rows.k * max(rows.sheet - start, 0.0))
+        behind = np.exp(-rows.k * max(start - rows.sheet, 0.0))
+        expected = rows.b / rows.k * (max(1.0 - before, 0.0) - behind)
+        value = field_integrals(field_map, [[0.0, 0.0]], start, 30e-3, 0.02e-3)
+        assert value[0, 0] == pytest.approx(expected, rel=0.01)
+
+
 def test_a_bar_between_two_rows_turns_them_apart():
     magnets = pytest.importorskip("simgeometry.magnets")
     pytest.importorskip("magpylib")
@@ -230,7 +269,14 @@ def test_a_symmetry_plane_refuses_a_field_that_breaks_it(plane):
             with pytest.raises(ValueError, match="breaks the symmetry plane"):
                 BeamOptics(config).run()
         else:
-            BeamOptics(config).run()
+            # the field along the normal is taken and turns the beam
+            centroids = []
+            for run in (_channel(1.0, symmetry=(plane,)), config):
+                model = BeamOptics(run)
+                model.run()
+                centroids.append(plane_centroid(model.plane(EXIT))[0])
+            turned = 3 if plane == "y_min" else 1  # z' by B_y, y' by B_z
+            assert abs(centroids[1][turned] - centroids[0][turned]) > 1e-5
 
 
 def test_a_map_smaller_than_the_grid_is_refused():
@@ -245,6 +291,8 @@ def test_a_map_smaller_than_the_grid_is_refused():
 
 def test_bad_arguments_raise():
     rows = MagnetRows(0.02)
+    with pytest.raises(ValueError, match="not finite"):
+        magnet_field_map(MagnetRows(np.nan), (0, 0, 0), (1e-3, 1e-3, 1e-3), 1e-3)
     with pytest.raises(ValueError, match="lower < upper"):
         magnet_field_map(rows, (0, 0, 0), (1, 0, 1), 0.1)
     with pytest.raises(ValueError, match="spacing"):
