@@ -318,6 +318,7 @@ dev = [
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "ruff" },
+    { name = "simgeometry", extra = ["magnets"] },
 ]
 docs = [
     { name = "griffe" },
@@ -350,6 +351,7 @@ test = [
     { name = "pyccel" },
     { name = "pytest" },
     { name = "pytest-cov" },
+    { name = "simgeometry", extra = ["magnets"] },
 ]
 
 [package.metadata]
@@ -392,6 +394,7 @@ requires-dist = [
     { name = "scipy" },
     { name = "scope-profiler", git = "https://github.com/max-models/scope-profiler?branch=devel" },
     { name = "simgeometry", git = "https://github.com/max-models/simgeometry?branch=devel" },
+    { name = "simgeometry", extras = ["magnets"], marker = "extra == 'test'", git = "https://github.com/max-models/simgeometry?branch=devel" },
     { name = "sympy" },
     { name = "threadpoolctl" },
     { name = "xarray" },
@@ -2238,6 +2241,52 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/08/90/bfd7a6fab22bdfafe48ed3c4831713cb77b4779d18ade5e248d5dbc0ca22/logistro-2.0.1.tar.gz", hash = "sha256:8446affc82bab2577eb02bfcbcae196ae03129287557287b6a070f70c1985047", size = 8398, upload-time = "2025-11-01T02:41:18.81Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/54/20/6aa79ba3570bddd1bf7e951c6123f806751e58e8cce736bad77b2cf348d7/logistro-2.0.1-py3-none-any.whl", hash = "sha256:06ffa127b9fb4ac8b1972ae6b2a9d7fde57598bf5939cd708f43ec5bba2d31eb", size = 8555, upload-time = "2025-11-01T02:41:17.587Z" },
+]
+
+[[package]]
+name = "magpylib"
+version = "5.1.1"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version < '3.11'",
+]
+dependencies = [
+    { name = "matplotlib", version = "3.10.9", source = { registry = "https://pypi.org/simple" } },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" } },
+    { name = "plotly" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" } },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/da/18/3d8e183b6f4540157cab2be92cfa6d295b77a5c98c4f01f28b6e00cfdc77/magpylib-5.1.1.tar.gz", hash = "sha256:be339e034fd72cb9792e95375fd2705c1c5c82e877eaafa280db80bc6851b6ef", size = 11024890, upload-time = "2024-10-30T13:27:42.233Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c8/d1/c6ee8b2b02928eb7ae361ce240d60748b7015dd6c8a51d82396745e6eb13/magpylib-5.1.1-py3-none-any.whl", hash = "sha256:ec643faf433f0a01ff1eb64a4fbf6f55cb09c992533427f2c32bade81cb8c0b2", size = 188785, upload-time = "2024-10-30T13:27:40.193Z" },
+]
+
+[[package]]
+name = "magpylib"
+version = "6.3.0"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.14' and sys_platform == 'win32'",
+    "python_full_version >= '3.14' and sys_platform == 'emscripten'",
+    "python_full_version >= '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'win32'",
+    "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'emscripten'",
+    "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.11.*' and sys_platform == 'win32'",
+    "python_full_version == '3.11.*' and sys_platform == 'emscripten'",
+    "python_full_version == '3.11.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+]
+dependencies = [
+    { name = "matplotlib", version = "3.11.2", source = { registry = "https://pypi.org/simple" } },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "plotly" },
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/ca/53/c3be5c89e1638a1f7bbc1dd5bc9f4973ace28380e83813c00df03b8c4f7e/magpylib-6.3.0.tar.gz", hash = "sha256:b25f4cc71182477513c33774abbc4f1d78f44a6b7f0fef8f6ff8ee1bb09eb7f0", size = 16260411, upload-time = "2026-11-07T20:50:44.999Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b1/48/ed54854923e3921167f12474f2a793f63bbb900e09a85325bf4c1eca2c83/magpylib-6.3.0-py3-none-any.whl", hash = "sha256:020cd6f31f673895b39f5ca86c1f37fc93eb829e6c35a70d5dbc0f7de6a388ec", size = 308154, upload-time = "2026-11-07T20:50:42.502Z" },
 ]
 
 [[package]]
@@ -4765,6 +4814,15 @@ dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "numpy", version = "2.5.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "scope-profiler" },
+]
+
+[package.optional-dependencies]
+magnets = [
+    { name = "magpylib", version = "5.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "magpylib", version = "6.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
+    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
 
 [[package]]

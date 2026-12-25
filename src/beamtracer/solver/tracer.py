@@ -370,9 +370,9 @@ class TraceResult:
     #: Every trajectory's species at its end (with fragmentation, a product's).
     species: np.ndarray | None = None
     #: Every trajectory's Cartesian position ``(3, N)`` [m] where it ends, the first point
-    #: of its step inside an electrode or beyond the mesh (the NumPy tracer only).
+    #: of its step inside an electrode or beyond the mesh (the 2D NumPy and the 3D tracer).
     end: np.ndarray | None = None
-    #: Every trajectory's velocity ``(3, N)`` [m/s] at its end (the NumPy tracer only).
+    #: Every trajectory's velocity ``(3, N)`` [m/s] at its end (where ``end`` is).
     end_velocity: np.ndarray | None = None
 
 

@@ -57,6 +57,27 @@ The free path of a neutral in the duct gas:
 
 <MethodCard name="beamtracer.beamline.Duct" headingLevel={3} />
 
+## Grid magnets
+
+`beamtracer.magnets` takes the field of the grids' magnets, from
+`simgeometry.magnets.Magnets` or anything else with a `magnetic_field(points)`, into a field
+map for `BeamOptics`, and gives each aperture's kick from the integral of the map along its
+beamlet:
+
+```python
+from beamtracer.magnets import field_integrals, magnet_field_map, magnet_kicks
+
+field_map = magnet_field_map(magnets, lower, upper, spacing=0.25e-3)
+integrals = field_integrals(field_map, apertures, emission_x, exit_x, spacing=0.05e-3)
+kicks = magnet_kicks(response, box_length, integrals)  # (y', z') of each aperture
+```
+
+The [Steering](/beamtracer/examples/steering/) tutorial runs it, and shows where the
+integral is not enough: where the field changes sign across a lens. The power of the
+co-extracted electrons on a grid is `BeamOptics.electrode_power("grid", "e")`.
+
+<MethodCard name="beamtracer.magnets.magnet_kicks" headingLevel={3} />
+
 ## Single particles
 
 A marker is a steady stream; a particle code needs single particles at given times.

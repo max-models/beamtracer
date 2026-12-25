@@ -20,6 +20,14 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `beamtracer.magnets`: `magnet_field_map` samples the field of the grids' magnets into a
+  field map, `field_integrals` integrates it along each aperture's beamlet and `magnet_kicks`
+  turns the integrals into exit slopes with the coefficients of `steering_response`. The
+  Steering tutorial shows where the integral is not enough.
+- `BeamOptics.electrode_power(name, species=None)`: the kinetic power the beam puts on an
+  electrode of a 3D grid. The 3D tracer records where every trajectory ends and how fast.
+- A field map whose magnetic field breaks a symmetry plane is now a `ValueError`; it ran on
+  the mirrored half before.
 - `beamtracer.particles`: `draw_particles` draws single particles at random times from
   `Markers`, and `TimedParticles.to_markers` makes markers again from the particles that
   cross a plane.

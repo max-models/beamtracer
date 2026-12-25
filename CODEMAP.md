@@ -23,6 +23,7 @@ src/beamtracer/
   particles.py         single particles drawn from Markers, and Markers from particles crossing a plane
   apertures.py         the whole grid: SourceMap (the state of every aperture), BeamletLibrary
   steering.py          steering_response, SteeringResponse: a beamlet's centroid kick per perturbation
+  magnets.py           the grids' magnets: field map, its integrals along the beamlets, the rows' kicks
   neighbours.py        neighbour_kernel, NeighbourKernel, aperture_plate: the push of neighbouring beamlets
   assembly.py          whole_grid, GridBeam: the beam of a whole grid from the models of one aperture
   neutralizer.py       NeutralizerChannel: BeamOptics coupled to globalplasma's neutralizer global model

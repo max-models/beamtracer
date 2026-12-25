@@ -661,6 +661,11 @@ class BeamTracer3D:
             paths_host *= units.length
             paths_host += np.asarray(units.origin[: paths_host.shape[2]])
         path_count_host = host(path_count)
+        end_velocity = host(v).astype(float) * units.speed
+        if self.relativistic:  # the kernel holds the proper velocities
+            end_velocity = end_velocity / lorentz_factor(
+                end_velocity, self.speed_of_light
+            )
         return TraceResult(
             charge_density=(
                 self._finalize(node_charge)
@@ -679,4 +684,6 @@ class BeamTracer3D:
             current=np.asarray(particles.current, dtype=float).copy(),
             species=np.asarray(particles.species, dtype=np.int32).copy(),
             current_density=current_density,
+            end=np.asarray(units.points(host(x).astype(float)), dtype=float),
+            end_velocity=end_velocity,
         )

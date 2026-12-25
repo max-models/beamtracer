@@ -17,7 +17,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import pickle
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -65,6 +65,7 @@ from beamtracer.solver.fragmentation import NeutralFragments
 from beamtracer.solver.mesh3d import FACES_3D, Electrode3D, IonOpticsMesh3D
 from beamtracer.solver.parallel import deal_by_cost, deal_shuffled, num_threads
 from beamtracer.solver.refinement import PatchedElectricField, Refinement
+from beamtracer.solver.tracer import ELECTRODE
 from beamtracer.solver.tracer3d import BeamTracer3D, beam_on_surface
 
 _FACES = {
@@ -135,6 +136,23 @@ def _check_mirror(bc: Any, what: str) -> None:
     derivative = bc.evaluate(x=samples, y=samples, z=0.0 * samples, t=0.0)
     if bc.bc_type != "neumann" or np.any(np.asarray(derivative) != 0.0):
         raise ValueError(f"{what} needs a zero normal derivative")
+
+
+def _check_mirrored_field(b: np.ndarray, symmetry_planes: Sequence[str]) -> None:
+    """Refuse a field ``(3, nx, ny, nz)`` of a map that a symmetry plane does not mirror.
+
+    ``B`` is an axial vector: on a mirror plane ``y = const`` its ``B_x`` and ``B_z``
+    vanish, on ``z = const`` its ``B_x`` and ``B_y``. To 0.1 % of the largest field.
+    """
+    largest = np.max(np.abs(b), initial=0.0)
+    planes = {"y_min": (b[:, :, 0, :], (0, 2)), "z_min": (b[:, :, :, 0], (0, 1))}
+    for plane in symmetry_planes:
+        on_plane, odd = planes[plane]
+        if np.max(np.abs(on_plane[list(odd)])) > 1e-3 * largest:
+            raise ValueError(
+                f"the field map's B breaks the symmetry plane {plane!r}: model the "
+                "whole cell"
+            )
 
 
 @method(
@@ -338,7 +356,9 @@ class BeamOptics(RunOutput):
             b[1] += (br.reshape(mesh.shape) * y / safe) * (r > 0.0)
             b[2] += (br.reshape(mesh.shape) * z / safe) * (r > 0.0)
         if field_map is not None and field_map.components("magnetic"):
-            b += np.moveaxis(field_map.evaluate((x, y, z), "magnetic"), -1, 0)
+            mapped = np.moveaxis(field_map.evaluate((x, y, z), "magnetic"), -1, 0)
+            _check_mirrored_field(mapped, mesh.symmetry_planes)
+            b += mapped
         for box in uniform:
             b += np.multiply.outer(box.magnetic, box.share((x, y, z), mesh.h))
         return b
@@ -1079,6 +1099,43 @@ class BeamOptics(RunOutput):
     def final_fractions(self) -> np.ndarray | None:
         """With charge changes, every trajectory's charge-state fractions where it ended."""
         return self.state.trace.fractions
+
+    def electrode_power(self, name: str, species: str | None = None) -> float:
+        """Return the kinetic power [W] the beam puts on the electrode ``name`` (3D).
+
+        The sum over the trajectories that end on it of their particle rate
+        ``|I| / (|q| e)`` times their kinetic energy where they end, the first point
+        of their last step inside the electrode. Of one species (by name) or of all.
+        With symmetry planes it is the power of the modelled part. Secondary and
+        reflected particles are not followed.
+        """
+        if not isinstance(self.mesh, IonOpticsMesh3D):
+            raise ValueError("electrode_power needs a 3D grid")
+        electrodes = list(self.config.objects)
+        if name not in electrodes:
+            raise KeyError(f"no electrode {name!r}; known: {electrodes}")
+        wanted = None if species is None else self.species_names.index(species)
+        trace = self.state.trace
+        hit = (trace.status == ELECTRODE) & (trace.electrode == electrodes.index(name))
+        if wanted is not None:
+            hit &= trace.species == wanted
+        # the 3D tracer records all three
+        assert trace.current is not None and trace.species is not None
+        assert trace.end_velocity is not None
+        kind = trace.species[hit]
+        velocity = trace.end_velocity[:, hit]
+        speed2 = np.sum(velocity**2, axis=0)
+        mass = self.species_mass[kind]
+        if self.config.relativistic:
+            # (gamma - 1) m c^2, without the cancellation at small speeds
+            gamma = 1.0 / np.sqrt(1.0 - speed2 / constants.c**2)
+            energy = mass * gamma**2 * speed2 / (gamma + 1.0)
+        else:
+            energy = 0.5 * mass * speed2
+        rate = np.abs(trace.current[hit]) / (
+            np.abs(self.species_charge[kind]) * constants.e
+        )
+        return float(np.sum(rate * energy))
 
     def state_moments(self, x: float, state: str) -> BeamMoments:
         """Return the moments at the plane ``x`` of the particles in one charge state.
