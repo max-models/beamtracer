@@ -10,6 +10,8 @@ from plasma_data import FieldMap
 from scipy import constants
 
 from beamtracer import (
+    AdaptiveRefinementParams,
+    AxialField,
     BeamOptics,
     BeamOpticsConfig,
     ExtractionPlasma,
@@ -19,6 +21,7 @@ from beamtracer import (
     ObjectParams,
     RefinementParams,
     Solenoid,
+    UniformField,
 )
 from beamtracer.beamline import FieldRegion, Markers
 from beamtracer.config import BeamSpecies3D
@@ -213,6 +216,23 @@ def test_a_symmetry_plane_is_unfolded(solved: BeamOptics) -> None:
         ({"plasma": ExtractionPlasma(5.0, 100.0, 2e-3)}, "plasma"),
         ({"solenoids": [Solenoid(6e-3, 2e-3, 5e-3, 0.1)]}, "solenoids"),
         ({"field_map": FieldMapParams("map.nc")}, "field_map"),
+        ({"axial_field": AxialField(0.0, 1.5e-3, (0.1,) * 9)}, "axial_field"),
+        (
+            {
+                "uniform_fields": [
+                    UniformField(
+                        (0.0, -HALF, -HALF),
+                        (LENGTH, HALF, HALF),
+                        magnetic=(0.0, 0.0, 0.1),
+                    )
+                ]
+            },
+            "uniform_fields",
+        ),
+        (
+            {"adaptive_refinement": AdaptiveRefinementParams()},
+            "adaptive_refinement",
+        ),
     ],
 )
 def test_other_fields_are_refused(settings: dict, name: str, tmp_path) -> None:
