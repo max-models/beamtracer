@@ -20,6 +20,9 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `beamtracer.particles`: `draw_particles` draws single particles at random times from
+  `Markers`, and `TimedParticles.to_markers` makes markers again from the particles that
+  cross a plane.
 - `BeamOptics.vacuum_field_map()` writes the field of 3D electrodes without the beam as a
   `plasma_data.FieldMap`, for particle codes that compute the space charge themselves.
 - Tutorial "Beam transport": `BeamOptics` run directly with `SpaceChargeCompensation`, `Solenoid`,
