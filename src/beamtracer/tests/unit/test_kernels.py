@@ -1,28 +1,21 @@
 """The ``staggered_field_2d``, ``deposit_trajectories_2d`` and ``sum_slabs`` kernels.
 
 Their Pyccel (or Python), NumPy and CUDA versions against each other; the CUDA version runs
-on the CPU through cunumpy's emulator (skipped without a C++ compiler). The Metal versions
-against the CPU on the GPU of an Apple-silicon Mac: the GPU computes in float32, so they
-agree to about 1e-5 of the largest value (skipped without MLX and a Metal GPU).
+on the CPU through cunumpy's emulator (skipped without a C++ compiler).
 """
 
 from __future__ import annotations
 
-import importlib
 from pathlib import Path
 
 import numpy as np
 import pytest
 from cunumpy.kernel_testing import emulate_cuda_kernel, emulation_compiler
-from cunumpy.kernels import metal_available
 
 from beamtracer.kernels import catalog
 from beamtracer.kernels.catalog import KERNEL_NAMES, KERNELS
 
 NAMES = ("staggered_field_2d", "deposit_trajectories_2d", "sum_slabs")
-METAL = pytest.mark.skipif(
-    not metal_available(), reason="MLX with a Metal GPU is not available"
-)
 
 
 def _cases(name, rng):
@@ -109,51 +102,3 @@ def test_deposit_conserves_charge():
     args, _ = _cases("deposit_trajectories_2d", np.random.default_rng(6))
     result = _run(KERNELS["deposit_trajectories_2d"], args)
     assert result[7].sum() == pytest.approx(args[2].sum(), abs=1e-12)
-
-
-def _metal(name):
-    module = importlib.import_module(f"beamtracer.kernels.{name}.{name}_metal")
-    return getattr(module, name)
-
-
-def _close(gpu, cpu):
-    scale = max(float(np.abs(cpu).max()), 1.0)
-    np.testing.assert_allclose(gpu / scale, cpu / scale, rtol=0.0, atol=3e-5)
-
-
-@METAL
-def test_metal_staggered_field_2d():
-    rng = np.random.default_rng(3)
-    nx, ny, h = 40, 30, 1e-3
-    fx = rng.normal(size=(nx + 1, ny))
-    fy = rng.normal(size=(nx, ny + 1))
-    origin = (0.0123, -0.0045)
-    px = origin[0] + h * rng.uniform(-1.0, nx + 1.0, 500)  # some points outside
-    py = origin[1] + h * rng.uniform(-1.0, ny + 1.0, 500)
-    results = []
-    for function in (KERNELS["staggered_field_2d"], _metal("staggered_field_2d")):
-        ex, ey = np.zeros(len(px)), np.zeros(len(px))
-        function(px, py, fx, fy, origin[0], origin[1], h, ex, ey)
-        results.append((ex, ey))
-    _close(results[1][0], results[0][0])
-    _close(results[1][1], results[0][1])
-
-
-@METAL
-@pytest.mark.parametrize("cylindrical", [0, 1])
-def test_metal_deposit_trajectories_2d(cylindrical):
-    rng = np.random.default_rng(4)
-    n, nx, ny, h = 4000, 30, 20, 1e-3
-    origin = (0.02, 0.0 if cylindrical else -0.004)
-    px = origin[0] + h * rng.uniform(-1.0, nx, n)  # some beyond the mesh
-    py = origin[1] + h * rng.uniform(-1.0 if not cylindrical else 0.0, ny, n)
-    q = rng.normal(size=n)
-    results = []
-    for function in (
-        KERNELS["deposit_trajectories_2d"],
-        _metal("deposit_trajectories_2d"),
-    ):
-        charge = np.full((nx, ny), 0.5)
-        function(px, py, q, origin[0], origin[1], h, cylindrical, charge)
-        results.append(charge)
-    _close(results[1], results[0])

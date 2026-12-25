@@ -574,3 +574,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The solver's `Particles` is `BeamParticles` (it clashed with picnic's marker containers).
 - The electrodes are evaluated on the host whatever cunumpy's active backend, as the rest of
   the mesh.
+
+### Removed
+
+- The Metal (Apple GPU) kernels: `staggered_field_2d` and `deposit_trajectories_2d` keep their
+  Pyccel, NumPy and CUDA versions; `metal_kernel` and `METAL_KERNEL_NAMES` are gone.

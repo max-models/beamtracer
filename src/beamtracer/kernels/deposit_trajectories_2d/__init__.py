@@ -1,6 +1,6 @@
 """The deposit_trajectories_2d kernel of the tracer.
 
-Pyccel, NumPy, CUDA and Metal versions with the same arguments.
+Pyccel, NumPy and CUDA versions with the same arguments.
 
 The space charge of the trajectories, deposited at the midpoint of every step with an
 area-weighted linear shape: bilinear in planar geometry, linear in ``r**2`` along the radius

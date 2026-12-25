@@ -42,9 +42,9 @@ src/beamtracer/
     self_field.py                the beam's own magnetic field (Ampere's law)
     diagnostics.py               BeamMoments at a plane: current, emittance, Twiss, mismatch
   kernels/
-    catalog.py                   KERNELS, the list of kernels; metal_kernel()
-    staggered_field_2d/          E at points (Pyccel, NumPy, CUDA, Metal)
-    deposit_trajectories_2d/     space-charge deposit (Pyccel, NumPy, CUDA, Metal)
+    catalog.py                   KERNELS, the list of kernels
+    staggered_field_2d/          E at points (Pyccel, NumPy, CUDA)
+    deposit_trajectories_2d/     space-charge deposit (Pyccel, NumPy, CUDA)
     trace_trajectories_2d/       whole 2D trace in one call (Pyccel, CUDA)
     trace_trajectories_3d/       whole 3D trace in one call (Pyccel, CUDA)
     sum_slabs/                   the threads' charge grids added up (Pyccel, NumPy, CUDA)
@@ -144,7 +144,7 @@ source runs as Python without Pyccel).
 `kernel = KERNEL_PACKAGE.from_folder(__name__)` (`cunumpy.kernels.KernelPackage("beamtracer")`
 in `kernels/__init__.py`). A call runs CUDA for CuPy arrays and the Pyccel (or NumPy) version
 for NumPy arrays. The solver passes NumPy arrays, so a normal run uses the host versions;
-the CUDA and Metal versions are checked against them in `tests/unit/test_kernels.py`. The
+the CUDA versions are checked against them in `tests/unit/test_kernels.py`. The
 Pyccel kernels import mpiparticles' Pyccel Boris blocks.
 
 **MPI.** `BeamOptics` uses `maybempi.MPI.COMM_WORLD`. Each rank traces a share of
@@ -266,7 +266,7 @@ designs from the `Record` and the others serially or in a `WorkerPool`.
 - Kernels compile on first host call into `BEAMTRACER_KERNEL_CACHE` (default
   `~/.cache/beamtracer/kernels`); `BEAMTRACER_OPENMP=0` builds serial; `OMP_NUM_THREADS`
   sets the threads of the compiled tracer and the multigrid cycle of each rank (default: the
-  cores, divided among the ranks of a node). Metal kernels compute in float32.
+  cores, divided among the ranks of a node).
 - Charge changes and fragmentation do not combine (`BeamTracer.__init__` raises).
 - Searches with `workers > 1` pickle the problem: its build and evaluation functions must be
   importable module-level functions, not defined in a notebook or `__main__`.
