@@ -4,8 +4,8 @@ beamtracer computes steady ion beams in a self-consistent field: extraction of p
 negative ions from a plasma, acceleration through electrodes, transport through solenoids
 and field maps, and charge changes of a fast beam in a gas or plasma. It works on 2D planar
 `(x, y)` or cylindrical `(x, r)` grids, and on 3D `(x, y, z)` grids with fewer features.
-It builds on patchwork (the field solve), cunumpy (the kernels), mpiparticles (the Boris
-step), mpifield (`Field` outputs), maybempi, plasmacoll (cross sections, decays, units),
+It builds on patchwork (the field solve and the `Field` outputs), cunumpy (the kernels),
+mpiparticles (the Boris step), maybempi, plasmacoll (cross sections, decays, units),
 simgeometry (electrode shapes), plasma-data (field maps), methodcard and scope-profiler. fluidplasma
 is optional, for `beamtracer.neutralizer`. picnic uses beamtracer through its `beamtracer`
 extra, in tests and examples that compare its PIC results with `BeamOptics`.

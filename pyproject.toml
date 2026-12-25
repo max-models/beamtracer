@@ -29,12 +29,11 @@ dependencies = [
   "maybempi>=0.1",
   # the method cards of the numerical methods
   "methodcard",
-  # the potential and charge density on the nodes (Field)
-  "mpifield>=0.1.0",
   # the Boris velocity update of FieldRegion (compiled)
   "mpiparticles>=0.1.0",
   "numpy",
-  # the field solve: NodalPoisson, the ecosystem's solver (shared with picnic)
+  # the field solve (NodalPoisson, shared with picnic) and the potential and charge
+  # density on the nodes (Field)
   "patchwork-amr>=0.2.0",
   # the units helpers (plasma_params.units)
   "plasma-params",
@@ -139,7 +138,6 @@ report.show_missing = true
 cunumpy = { git = "https://github.com/max-models/cunumpy", branch = "devel" }
 maybempi = { git = "https://github.com/max-models/maybempi", branch = "devel" }
 methodcard = { git = "https://github.com/max-models/methodcard", branch = "devel" }
-mpifield = { git = "https://github.com/max-models/mpifield", branch = "devel" }
 mpiparticles = { git = "https://github.com/max-models/mpiparticles", branch = "devel" }
 opencr = { git = "https://github.com/max-models/opencr", branch = "devel" }
 patchwork-amr = { git = "https://github.com/max-models/patchwork", branch = "devel" }

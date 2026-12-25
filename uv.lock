@@ -270,7 +270,6 @@ dependencies = [
     { name = "cunumpy" },
     { name = "maybempi" },
     { name = "methodcard" },
-    { name = "mpifield" },
     { name = "mpiparticles" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
@@ -370,7 +369,6 @@ requires-dist = [
     { name = "maybempi", git = "https://github.com/max-models/maybempi?branch=devel" },
     { name = "methodcard", git = "https://github.com/max-models/methodcard?branch=devel" },
     { name = "methodcard", extras = ["symbolic"], marker = "extra == 'test'", git = "https://github.com/max-models/methodcard?branch=devel" },
-    { name = "mpifield", git = "https://github.com/max-models/mpifield?branch=devel" },
     { name = "mpiparticles", git = "https://github.com/max-models/mpiparticles?branch=devel" },
     { name = "nbclient", marker = "extra == 'docs'", specifier = ">=0.11" },
     { name = "nbformat", marker = "extra == 'docs'", specifier = ">=5.11.1" },
@@ -2630,27 +2628,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mpifield"
-version = "0.1.0"
-source = { git = "https://github.com/max-models/mpifield?branch=devel#92ac702ce16f77726e067d8498ea685a990e707d" }
-dependencies = [
-    { name = "cunumpy" },
-    { name = "maybempi" },
-    { name = "methodcard" },
-    { name = "mpiarray" },
-    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
-    { name = "numpy", version = "2.5.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "pyccel", marker = "sys_platform != 'emscripten'" },
-    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
-    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "scope-profiler" },
-    { name = "xarray", version = "2025.6.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "xarray", version = "2026.9.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-]
-
-[[package]]
 name = "mpiparticles"
 version = "0.1.0"
 source = { git = "https://github.com/max-models/mpiparticles?branch=devel#90ffa44edebc6ca1bba008e5dacae76fe2d25fcc" }
@@ -3303,21 +3280,23 @@ wheels = [
 [[package]]
 name = "patchwork-amr"
 version = "0.2.0"
-source = { git = "https://github.com/max-models/patchwork?branch=devel#a33d7bffe31ce660c0e3440ce15559ecbeaa3158" }
+source = { git = "https://github.com/max-models/patchwork?branch=devel#17f4390b132ba379c19b77b30896eb1ccd7311fd" }
 dependencies = [
     { name = "cunumpy" },
     { name = "maybempi" },
     { name = "methodcard" },
     { name = "mpiarray" },
-    { name = "mpifield" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "numpy", version = "2.5.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "pyccel", marker = "sys_platform != 'emscripten'" },
     { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "scope-profiler" },
     { name = "threadpoolctl" },
+    { name = "xarray", version = "2025.6.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "xarray", version = "2026.9.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
 
 [[package]]
