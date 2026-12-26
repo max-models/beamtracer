@@ -61,6 +61,33 @@ jobs:
           flags: python-${{ matrix.python-version }}-${{ matrix.backend }}
           fail_ci_if_error: false
 
+  # BeamOptics on two ranks. The matrix above has no MPI and skips these tests; the ones with
+  # PETSc are skipped here too (it has no wheels).
+  mpi:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Install project with Open MPI
+        run: |
+          uv sync --extra test
+          uv pip install mpi4py openmpi
+
+      # without them pytest would skip every test and pass
+      - name: Check MPI
+        run: uv run --no-sync mpirun --oversubscribe -n 2 python -c "from mpi4py import MPI; assert MPI.COMM_WORLD.Get_size() == 2"
+
+      - name: Run the MPI tests
+        run: uv run --no-sync pytest -p no:cacheprovider src/beamtracer/tests/unit/test_mpi.py
+
   # PyPI rejects a release whose metadata has a direct reference (name @ git+...), so a pull
   # request to main fails here instead of the release after the merge.
   no-direct-references:
