@@ -57,7 +57,8 @@ optional-dependencies.amg = [ "pyamg" ]
 optional-dependencies.neutralizer = [ "opencr", "globalplasma[cr]>=0.1.0" ]
 optional-dependencies.examples = [
   "matplotlib",
-  "plasma-plots>=0.2.3",
+  # web: the examples save their figures as web figures (plotly.json)
+  "plasma-plots[web]>=0.2.3",
   "plotly",
 ]
 optional-dependencies.dev = [
@@ -80,7 +81,8 @@ optional-dependencies.docs = [
 ]
 optional-dependencies.test = [
   "astropy",
-  "beamtracer[amg,neutralizer]",
+  # examples: the tests draw the figures of beamtracer.examples
+  "beamtracer[amg,examples,neutralizer]",
   "methodcard[symbolic]",
   "pyccel>2.0",
   "pytest",
@@ -131,6 +133,7 @@ ini_options.markers = [ "convergence: an order-of-accuracy test of a method card
 [tool.coverage]
 run.omit = [ "*/tests/*" ]
 run.source = [ "beamtracer" ]
+report.fail_under = 95
 report.show_missing = true
 
 # PRs to devel test against the devel branches of the max-models packages (pinned in
