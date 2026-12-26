@@ -17,7 +17,7 @@ jobs:
   pytest:
     name: pytest (Python ${{ matrix.python-version }}, ${{ matrix.backend }})
     runs-on: ubuntu-latest
-    # the suite takes about a minute; a hang (e.g. a deadlocked worker process) fails fast
+    # the suite takes a few minutes; a hang (e.g. a deadlocked worker process) fails fast
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -30,6 +30,9 @@ jobs:
     env:
       CUNUMPY_FAKE_CUPY: ${{ matrix.backend == 'fake-cupy' && '1' || '' }}
       CUNUMPY_BACKEND: ${{ matrix.backend == 'fake-cupy' && 'cupy' || 'numpy' }}
+      # coverage's default tracer is slow on Python 3.12 (the job took up to 19 of its 20
+      # minutes); sysmon needs 3.12 and counts the same lines
+      COVERAGE_CORE: ${{ contains(fromJSON('["3.12", "3.13"]'), matrix.python-version) && 'sysmon' || '' }}
 
     steps:
       - name: Checkout code

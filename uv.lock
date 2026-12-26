@@ -334,7 +334,7 @@ docs = [
 examples = [
     { name = "matplotlib", version = "3.10.9", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "matplotlib", version = "3.11.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "plasma-plots" },
+    { name = "plasma-plots", extra = ["web"] },
     { name = "plotly" },
 ]
 neutralizer = [
@@ -345,8 +345,12 @@ test = [
     { name = "astropy", version = "6.1.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "astropy", version = "8.0.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "globalplasma", extra = ["cr"] },
+    { name = "matplotlib", version = "3.10.9", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "matplotlib", version = "3.11.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "methodcard", extra = ["symbolic"] },
     { name = "opencr" },
+    { name = "plasma-plots", extra = ["web"] },
+    { name = "plotly" },
     { name = "pyamg" },
     { name = "pyccel" },
     { name = "pytest" },
@@ -358,7 +362,7 @@ test = [
 requires-dist = [
     { name = "astropy" },
     { name = "astropy", marker = "extra == 'test'" },
-    { name = "beamtracer", extras = ["amg", "neutralizer"], marker = "extra == 'test'" },
+    { name = "beamtracer", extras = ["amg", "examples", "neutralizer"], marker = "extra == 'test'" },
     { name = "beamtracer", extras = ["docs", "examples", "test"], marker = "extra == 'dev'" },
     { name = "cunumpy", git = "https://github.com/max-models/cunumpy?branch=devel" },
     { name = "globalplasma", extras = ["cr"], marker = "extra == 'neutralizer'", git = "https://github.com/max-models/globalplasma?branch=devel" },
@@ -379,8 +383,8 @@ requires-dist = [
     { name = "patchwork-amr", git = "https://github.com/max-models/patchwork?branch=devel" },
     { name = "plasma-data", git = "https://github.com/max-models/plasma-data?branch=devel" },
     { name = "plasma-params", git = "https://github.com/max-models/plasma-params?branch=devel" },
-    { name = "plasma-plots", marker = "extra == 'examples'", git = "https://github.com/max-models/plasma-plots?branch=devel" },
     { name = "plasma-plots", extras = ["web"], marker = "extra == 'docs'", git = "https://github.com/max-models/plasma-plots?branch=devel" },
+    { name = "plasma-plots", extras = ["web"], marker = "extra == 'examples'", git = "https://github.com/max-models/plasma-plots?branch=devel" },
     { name = "plasmacoll", git = "https://github.com/max-models/plasmacoll?branch=devel" },
     { name = "plotly", marker = "extra == 'examples'" },
     { name = "pre-commit", marker = "extra == 'dev'" },

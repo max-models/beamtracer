@@ -11,6 +11,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The `examples` extra installs `plasma-plots[web]`: without it the example scripts could not save
+  their figures in the default format (`plotly.json`).
 - `Duct.trace` draws the product of a reionization with the channel rates
   `sum_t n_t sigma_t(0 -> j)`. It weighted each target by its total rate twice, which gave wrong
   shares of the products with two or more targets; one target is unchanged.
