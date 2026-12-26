@@ -156,7 +156,13 @@ class VectorPotential3D:
     def _solver(self, kinds: tuple[str, ...]) -> tuple[Any, Any]:
         """The (cached) patchwork solver and its layout for a set of face conditions."""
         if kinds not in self._solvers:
-            from patchwork import AMRHierarchy, Dirichlet, Neumann, NodalPoisson
+            from patchwork import (
+                AMRHierarchy,
+                CompositeNodes,
+                Dirichlet,
+                Neumann,
+                NodalPoisson,
+            )
 
             from beamtracer.solver.poisson import _patchwork_backend
             from beamtracer.solver.refinement3d import layout_of_3d, patches_of_3d
@@ -174,7 +180,10 @@ class VectorPotential3D:
                 for face, kind in zip(FACES_3D, kinds, strict=True)
             }
             solver = NodalPoisson(
-                hierarchy, faces=faces, backend=_patchwork_backend(self.backend)
+                hierarchy,
+                nodes=CompositeNodes(hierarchy),  # every rank uses all of them
+                faces=faces,
+                backend=_patchwork_backend(self.backend),
             )
             layout = layout_of_3d(patches_of_3d(mesh, ()), solver.nodes)
             self._solvers[kinds] = (solver, layout)
