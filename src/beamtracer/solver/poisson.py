@@ -208,6 +208,7 @@ class _Field:
     ) -> None:
         from patchwork import (
             AMRHierarchy,
+            CompositeNodes,
             Dirichlet,
             EmbeddedDirichlet,
             Neumann,
@@ -343,6 +344,7 @@ class _Field:
             )
         self.solver = NodalPoisson(
             hierarchy,
+            nodes=CompositeNodes(hierarchy),  # every rank uses all of them
             faces=faces,
             embedded=bodies,
             backend=_patchwork_backend(backend, threads, comm),
@@ -382,6 +384,7 @@ class _Field3D:
     ) -> None:
         from patchwork import (
             AMRHierarchy,
+            CompositeNodes,
             Dirichlet,
             EmbeddedDirichlet,
             Neumann,
@@ -499,6 +502,7 @@ class _Field3D:
             )
         self.solver = NodalPoisson(
             hierarchy,
+            nodes=CompositeNodes(hierarchy),  # every rank uses all of them
             faces=faces,
             embedded=bodies,
             backend=_patchwork_backend(backend, threads, comm),
