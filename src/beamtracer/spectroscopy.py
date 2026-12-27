@@ -57,6 +57,9 @@ BALMER_ALPHA = {"H": 656.279e-9, "D": 656.101e-9}
 #: The most (source, lens point) pairs handled at once.
 _BLOCK = 2_000_000
 
+#: Paths at a smaller angle [rad] to a line of sight are parallel to it: round-off tilts them.
+_PARALLEL = 1e-12
+
 #: The full width at half maximum of a Gaussian over its standard deviation.
 _FWHM = 2.0 * np.sqrt(2.0 * np.log(2.0))
 
@@ -152,9 +155,13 @@ class LineOfSight:
         unit = velocity / np.linalg.norm(velocity, axis=0)
         a0, q = self._split(position, self.lens)
         a1, u = self._split(unit)
+        u = np.where(np.linalg.norm(u, axis=0) < _PARALLEL, 0.0, u)
         # |q + s u|^2 - (r0 + r1 s)^2 = A s^2 + 2 B s + C, q and u across the axis
         r0, r1 = self.radius + slope * a0, slope * a1
-        qa = np.sum(u**2, axis=0) - r1**2
+        u2 = np.sum(u**2, axis=0)
+        qa = u2 - r1**2
+        # a path along the edge of the cone: what is left of the difference is round-off
+        qa = np.where(np.abs(qa) < _PARALLEL * (u2 + r1**2), 0.0, qa)
         qb = np.sum(q * u, axis=0) - r0 * r1
         qc = np.sum(q**2, axis=0) - r0**2
         with np.errstate(divide="ignore", invalid="ignore"):
