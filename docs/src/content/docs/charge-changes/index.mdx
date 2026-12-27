@@ -119,6 +119,22 @@ plasma: its electrons leave the beam until the ions left behind screen it, and n
 electrons than there are. The result's `compensation` gives the share. In a dense plasma it
 is close to 1; in a thin gas the charge that remains widens the beam.
 
+A neutralizer has several channels side by side, one for each column of beamlets.
+`NeutralizerBank` traces the markers of the whole grid through them, each channel with a
+plasma of its own:
+
+```python
+from beamtracer.neutralizer import NeutralizerBank
+
+bank = NeutralizerBank(neutralizer, ["-24 cm", "-8 cm", "8 cm", "24 cm"], {"cell": 0.01})
+result = bank.solve(markers)
+result.neutral_fraction  # per ion of the grid, those beside the openings included
+result.to_dataset()  # the fractions, power and plasma of every channel
+```
+
+The [neutralizer bank](/beamtracer/example-scripts/neutralizer-bank/) script does this for a
+beam with a weak and a steered column.
+
 The example [Neutralizer](/beamtracer/examples/neutralizer/) traces a 1 MeV D⁻ beam through
 one channel of a gas neutralizer, as in ITER's injectors; so does
 `python -m beamtracer.examples.neutralizer_channel_2d` (the `examples` extra).
@@ -126,6 +142,8 @@ one channel of a gas neutralizer, as in ITER's injectors; so does
 <MethodCard name="beamtracer.neutralizer.NeutralizerChannel" headingLevel={3} />
 
 <MethodCard name="beamtracer.neutralizer.plasma_compensation" headingLevel={3} />
+
+<MethodCard name="beamtracer.neutralizer.NeutralizerBank" headingLevel={3} />
 
 The beam that leaves the neutralizer goes on into the [beamline](/beamtracer/beamline/).
 
@@ -138,6 +156,7 @@ The beam that leaves the neutralizer goes on into the [beamline](/beamtracer/bea
   over the height, and loses nothing to the channel's ends in $z$.
 - The compensation is one number for the whole channel, from a plasma at rest without a
   magnetic field; it gives the field at the beam's edge, not its profile inside.
+- The channels of a bank are equal and parallel, and exchange neither gas nor plasma.
 - The neutralizer's fixed point has no convergence safeguard: unconverged, it returns its last
   iterate, flagged but without a warning.
 

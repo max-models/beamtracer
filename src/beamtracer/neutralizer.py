@@ -23,7 +23,8 @@ state to the exit, the beam lost on the walls, and the divergence of the
 neutrals. The beam starts as a uniform sheet, or as the `beamtracer.beamline.Markers`
 that leave an accelerator (``incoming``): then the global model's beam has their
 particle rate and mean energy, and markers beside the opening miss the channel.
-It needs ``globalplasma``::
+`NeutralizerBank` sends the beam of a whole grid through several channels side by side,
+each with its own plasma. The module needs ``globalplasma``::
 
     uv pip install "beamtracer[neutralizer]"
 
@@ -36,8 +37,9 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+import xarray as xr
 from methodcard import method
-from plasma_params.units import convert_units, to_unit, unit_field
+from plasma_params.units import convert_units, to_unit, unit_field, unit_metadata
 from scipy import constants
 
 from beamtracer.config import (
@@ -56,7 +58,13 @@ if TYPE_CHECKING:
 
     from beamtracer.beamline import Markers
 
-__all__ = ["NeutralizerChannel", "TracedNeutralizer", "plasma_compensation"]
+__all__ = [
+    "NeutralizerBank",
+    "NeutralizerChannel",
+    "TracedBank",
+    "TracedNeutralizer",
+    "plasma_compensation",
+]
 
 
 def _globalplasma():
@@ -538,4 +546,219 @@ class NeutralizerChannel:
             converged=converged,
             missed=self.missed,
             compensation=used,
+        )
+
+
+@dataclass
+class TracedBank:
+    """The beam behind a neutralizer of several channels.
+
+    Attributes:
+        centres: ``(M,)`` the channels' centres in ``y`` (m).
+        channels: The result of each channel, None for one that nothing enters.
+        particles: ``(M,)`` the particles per second that enter each channel.
+        power: ``(M,)`` their power (W).
+        missed_particles: The particles per second that enter none.
+        missed_power: Their power (W).
+    """
+
+    centres: np.ndarray
+    channels: list[TracedNeutralizer | None]
+    particles: np.ndarray
+    power: np.ndarray
+    missed_particles: float
+    missed_power: float
+
+    @property
+    def missed(self) -> float:
+        """Share of the incoming particles that enter no channel."""
+        given = self.particles.sum() + self.missed_particles
+        return float(self.missed_particles / given)
+
+    @property
+    def exit_fractions(self) -> dict[str, float]:
+        """Particles leaving the channels in each state, per incoming particle.
+
+        Unlike those of one channel they count the particles that miss the openings.
+        """
+        given = self.particles.sum() + self.missed_particles
+        solved = [
+            (rate, channel.exit_fractions)
+            for rate, channel in zip(self.particles, self.channels, strict=True)
+            if channel is not None
+        ]
+        return {
+            state: float(sum(rate * fractions[state] for rate, fractions in solved))
+            / float(given)
+            for state in solved[0][1]
+        }
+
+    @property
+    def transmission(self) -> float:
+        """Share of the incoming particles that leave the channels."""
+        return sum(self.exit_fractions.values())
+
+    @property
+    def neutral_fraction(self) -> float:
+        """Neutrals leaving the channels per incoming particle."""
+        return self.exit_fractions["0"]
+
+    @property
+    def converged(self) -> bool:
+        """Whether every channel that was solved converged."""
+        return all(c.converged for c in self.channels if c is not None)
+
+    def to_dataset(self) -> xr.Dataset:
+        """The channels' results over ``centre``, and what misses them.
+
+        A channel that nothing enters has zero fractions, no plasma (NaN) and
+        ``iterations`` 0; ``exit_fraction`` is per particle that enters the channel.
+        """
+        states = list(self.exit_fractions)
+        solved = self.channels
+
+        def values(name: str, empty: float = np.nan) -> list[float]:
+            return [empty if c is None else getattr(c, name) for c in solved]
+
+        def plasma(name: str) -> list[float]:
+            return [np.nan if c is None else getattr(c.plasma, name) for c in solved]
+
+        over = "channel"
+        fractions = [
+            [0.0 if c is None else c.exit_fractions[state] for state in states]
+            for c in solved
+        ]
+        return xr.Dataset(
+            {
+                "exit_fraction": (
+                    (over, "state"),
+                    fractions,
+                    {"long_name": "particles at the exit per entering particle"},
+                ),
+                "particles": (
+                    over,
+                    self.particles,
+                    {"units": "1/s", "long_name": "entering particles"},
+                ),
+                "power": (
+                    over,
+                    self.power,
+                    {"units": "W", "long_name": "entering power"},
+                ),
+                "neutral_divergence": (
+                    over,
+                    values("neutral_divergence"),
+                    {"units": "rad", "long_name": "rms angle of the neutrals"},
+                ),
+                "compensation": (over, values("compensation")),
+                "electron_density": (
+                    over,
+                    plasma("electron_density"),
+                    {"units": "m^-3"},
+                ),
+                "electron_temperature": (
+                    over,
+                    plasma("electron_temperature"),
+                    {"units": "eV"},
+                ),
+                "iterations": (over, np.array(values("iterations", 0), dtype=np.int32)),
+                "converged": (over, np.array(values("converged", 1), dtype=np.int8)),
+                "missed_particles": (
+                    (),
+                    self.missed_particles,
+                    {"units": "1/s", "long_name": "particles beside the openings"},
+                ),
+                "missed_power": (
+                    (),
+                    self.missed_power,
+                    {"units": "W", "long_name": "power beside the openings"},
+                ),
+            },
+            coords={
+                "centre": (over, self.centres, {"units": "m"}),
+                "state": states,
+            },
+        )
+
+
+@dataclass
+@method(
+    equations={
+        "channels": r"\text{channel } c: \quad |y_k - y_c| \le \frac{w}{2}, \quad |z_k| \le \frac{H}{2} \quad \text{at } x = 0",
+        "exit": r"F_s = \frac{\sum_c \dot N_c F_{s,c}}{\sum_c \dot N_c + \dot N_\mathrm{missed}}",
+    },
+    assumptions=(
+        r"equal, parallel channels side by side in $y$, each with the whole of the neutralizer's gas inflow and a plasma of its own: no gas, plasma or beam goes from one to the next",
+        r"a marker on the edge of two touching channels enters the first of them",
+        r"a channel that nothing enters is not solved",
+    ),
+    components=("beamtracer.neutralizer.NeutralizerChannel",),
+)
+class NeutralizerBank:
+    """Several neutralizer channels side by side, for the beam of a whole grid.
+
+    Attributes:
+        neutralizer: One channel, as for `NeutralizerChannel`: its gas inflow is that of
+            one channel, its beam counts for the mass only.
+        centres: ``(M,)`` the channels' centres in ``y`` (m, or a Quantity), in any order.
+        settings: Settings of the `NeutralizerChannel` of each, e.g. ``{"cell": 0.01,
+            "compensation": "plasma"}``.
+    """
+
+    neutralizer: Neutralizer
+    centres: np.ndarray = field(metadata=unit_metadata("m", array=True))
+    settings: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        """Convert the units and check that the channels fit side by side."""
+        convert_units(self)
+        self.centres = np.asarray(self.centres, dtype=float).ravel()
+        if self.centres.size == 0 or not np.all(np.isfinite(self.centres)):
+            raise ValueError("the bank needs the finite centres of its channels")
+        gaps = np.diff(np.sort(self.centres))
+        width = self.neutralizer.width
+        if np.any(gaps < width * (1.0 - 1e-9)):
+            raise ValueError(
+                f"the channels overlap: centres {gaps.min():g} m apart, {width:g} m wide"
+            )
+
+    def solve(self, markers: Markers) -> TracedBank:
+        """Trace the beam of ``markers`` through the channels.
+
+        The markers are those of `NeutralizerChannel.incoming`, with ``y`` from the
+        axis of the bank.
+        """
+        n = self.neutralizer
+        beam = _entrance(markers)
+        rates = _particle_rates(beam, n.beam.mass)
+        left = np.ones(len(beam), dtype=bool)
+        channels: list[TracedNeutralizer | None] = []
+        particles = np.zeros(self.centres.size)
+        power = np.zeros(self.centres.size)
+        for index, centre in enumerate(self.centres):
+            y = beam.position[1] - centre
+            # the subtraction must not push a marker on the edge out of the channel
+            on_edge = np.isclose(np.abs(y), 0.5 * n.width, rtol=1e-9, atol=0.0)
+            position = beam.position.copy()
+            position[1] = np.where(on_edge, np.copysign(0.5 * n.width, y), y)
+            shifted = replace(beam, position=position)
+            inside = left & _in_opening(shifted, n.width, n.height)
+            left &= ~inside
+            particles[index] = rates[inside].sum()
+            power[index] = beam.power[inside].sum()
+            if not np.any(inside):
+                channels.append(None)
+                continue
+            incoming = shifted.subset(np.flatnonzero(inside))
+            channel = NeutralizerChannel(n, incoming=incoming, **self.settings)
+            channels.append(channel.solve())
+        if not np.any(particles):
+            raise ValueError("no incoming marker enters a channel")
+        return TracedBank(
+            self.centres.copy(),
+            channels,
+            particles,
+            power,
+            float(rates[left].sum()),
+            float(beam.power[left].sum()),
         )

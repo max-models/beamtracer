@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import xarray as xr
 from scipy import constants
 from scipy.linalg import solve_banded
 
@@ -18,7 +19,11 @@ from beamtracer.sections import FieldBCs, FieldBoundaryCondition, GridParams
 
 globalplasma = pytest.importorskip("globalplasma.neutralizer")
 
-from beamtracer.neutralizer import NeutralizerChannel, plasma_compensation  # noqa: E402
+from beamtracer.neutralizer import (  # noqa: E402
+    NeutralizerBank,
+    NeutralizerChannel,
+    plasma_compensation,
+)
 
 
 def neutralizer(**overrides):
@@ -580,3 +585,132 @@ def test_the_compensation_setting_is_checked() -> None:
         channel.beam_config(1e19, 1e17)
     config = channel.beam_config(1e19, 1e17, 0.5)
     assert config.compensation[0].fraction == 0.5
+
+
+#: Fast settings of the channels.
+COARSE = {"cell": 0.01, "max_iterations": 3}
+
+
+def shifted(beam: Markers, y: float) -> Markers:
+    """The beam moved by ``y``."""
+    return dataclasses.replace(beam, position=beam.position + [[0.0], [y], [0.0]])
+
+
+def fan(num: int = 12, power: float = 1e7) -> Markers:
+    """A column that diverges by up to 30 mrad: a part of it hits the walls."""
+    return markers(
+        np.linspace(-0.03, 0.03, num),
+        power=power / num,
+        slope=np.linspace(-0.03, 0.03, num),
+    )
+
+
+def test_a_bank_of_one_channel_is_that_channel() -> None:
+    result = NeutralizerBank(neutralizer(), [0.0], COARSE).solve(fan())
+    alone = NeutralizerChannel(neutralizer(), incoming=fan(), **COARSE).solve()
+    (one,) = result.channels
+    assert one is not None
+    assert one.exit_fractions == alone.exit_fractions
+    assert np.array_equal(one.path_fractions, alone.path_fractions)
+    assert one.neutral_divergence == alone.neutral_divergence
+    assert one.plasma.densities == alone.plasma.densities
+    assert result.missed == 0.0
+    assert result.exit_fractions == pytest.approx(alone.exit_fractions, rel=1e-15)
+    assert alone.transmission < 0.9
+
+
+def test_equal_channels_give_equal_results() -> None:
+    pitch = 0.16
+    beam = Markers.concatenate([shifted(fan(), y) for y in (-pitch / 2, pitch / 2)])
+    result = NeutralizerBank(neutralizer(), [-pitch / 2, pitch / 2], COARSE).solve(beam)
+    alone = NeutralizerChannel(neutralizer(), incoming=fan(), **COARSE).solve()
+    for one in result.channels:
+        assert one is not None
+        assert one.exit_fractions == pytest.approx(alone.exit_fractions, rel=1e-12)
+        assert one.plasma.electron_density == pytest.approx(
+            alone.plasma.electron_density, rel=1e-12
+        )
+    assert result.exit_fractions == pytest.approx(alone.exit_fractions, rel=1e-12)
+    assert result.transmission == pytest.approx(alone.transmission, rel=1e-12)
+    assert result.neutral_fraction == result.exit_fractions["0"]
+
+
+@pytest.fixture(scope="module")
+def uneven():
+    """Three channels in no order: full, empty, weak; and markers on the walls between."""
+    slow = shifted(fan(power=2e6), -0.2)
+    slow.velocity *= 0.7
+    beside = markers([0.1, 0.2], z=[0.0, 0.9], power=[3e5, 4e5])
+    beam = Markers.concatenate([shifted(fan(), 0.2), slow, beside])
+    before = beam.position.copy()
+    result = NeutralizerBank(neutralizer(), ["20 cm", "0 cm", "-20 cm"], COARSE).solve(
+        beam
+    )
+    assert np.array_equal(beam.position, before)
+    return beam, result
+
+
+def test_an_uneven_beam_is_counted_whole(uneven) -> None:
+    beam, result = uneven
+    assert result.centres == pytest.approx([0.2, 0.0, -0.2])
+    full, empty, weak = result.channels
+    assert empty is None
+    assert result.power == pytest.approx([1e7, 0.0, 2e6], rel=1e-12)
+    assert result.missed_power == pytest.approx(7e5, rel=1e-12)
+    assert result.power.sum() + result.missed_power == pytest.approx(
+        beam.total_power, rel=1e-12
+    )
+    rates = np.array([1e7, 0.0, 2e6 / 0.49]) / (1e6 * constants.e)
+    assert result.particles == pytest.approx(rates, rel=1e-9)
+    missed = 7e5 / (1e6 * constants.e)
+    assert result.missed_particles == pytest.approx(missed, rel=1e-9)
+    assert result.missed == pytest.approx(missed / (rates.sum() + missed), rel=1e-9)
+    for state, share in result.exit_fractions.items():
+        leaving = rates[0] * full.exit_fractions[state]
+        leaving += rates[2] * weak.exit_fractions[state]
+        assert share == pytest.approx(leaving / (rates.sum() + missed), rel=1e-9)
+    # the weak beam makes less plasma
+    assert weak.plasma.electron_density < full.plasma.electron_density
+    assert result.converged == (full.converged and weak.converged)
+
+
+@pytest.mark.parametrize("engine", ["scipy", "h5netcdf"])
+def test_the_banks_dataset_is_read_back(uneven, tmp_path, engine) -> None:
+    pytest.importorskip(engine)
+    _, result = uneven
+    dataset = result.to_dataset()
+    dataset.to_netcdf(tmp_path / "bank.nc", engine=engine)
+    with xr.open_dataset(tmp_path / "bank.nc", engine=engine) as read:
+        xr.testing.assert_allclose(read.load(), dataset)
+        assert read.exit_fraction.sel(state="0").values == pytest.approx(
+            [
+                result.channels[0].neutral_fraction,
+                0.0,
+                result.channels[2].neutral_fraction,
+            ]
+        )
+        assert read.iterations.values[1] == 0
+        assert np.isnan(read.electron_density.values[1])
+        assert float(read.missed_power) == pytest.approx(7e5)
+
+
+@pytest.mark.parametrize("centres", [(-0.05, 0.05), (0.3, 0.4), (0.7, 0.6)])
+def test_a_marker_on_a_shared_edge_is_counted_once(centres) -> None:
+    edge = 0.5 * sum(centres)
+    beam = markers([edge, edge - 0.03, edge + 0.03])
+    result = NeutralizerBank(neutralizer(), centres, COARSE).solve(beam)
+    assert result.power == pytest.approx([2e5, 1e5])
+    assert result.missed_particles == 0.0
+
+
+def test_impossible_banks_are_refused() -> None:
+    given = neutralizer()
+    for centres in ([], [0.0, np.nan]):
+        with pytest.raises(ValueError, match="finite centres"):
+            NeutralizerBank(given, centres)
+    with pytest.raises(ValueError, match="overlap"):
+        NeutralizerBank(given, [0.2, 0.0, 0.09])
+    bank = NeutralizerBank(given, [-0.1, 0.1])
+    for beam in (markers([0.0]), markers([0.1], power=0.0)):
+        with pytest.raises(ValueError, match="no incoming marker"):
+            bank.solve(beam)
