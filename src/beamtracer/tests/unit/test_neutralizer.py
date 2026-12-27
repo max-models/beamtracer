@@ -182,15 +182,63 @@ def test_cross_sections_are_taken_at_the_energy_of_the_markers() -> None:
         **transitions["gas"],
         ("-", "0"): lambda energy: 1e-20 * (1e6 / energy),
     }
-    given.data = globalplasma.BeamCrossSections(transitions, given.data.gas_ionization)
+    given.data = globalplasma.BeamCrossSections(
+        transitions, {"-": lambda energy: 1e-20 * (1e6 / energy), "0": 8e-21}
+    )
     slow = markers([0.0])
     slow.velocity *= 0.5
     config = NeutralizerChannel(given, incoming=slow).beam_config(1e19, 1e17)
     gas = config.charge_changing.cross_sections["gas"]
-    assert gas["-"]["0"] == pytest.approx(4e-20, rel=1e-12)
+    assert gas["-"]["0"] == pytest.approx(4e-20, rel=1e-12, abs=0.0)
+    ionization = config.charge_changing.ionization["gas"]
+    assert ionization["-"] == pytest.approx(4e-20, rel=1e-12, abs=0.0)
+    assert ionization["0"] == 8e-21
     # numbers are used as they are
     fixed = NeutralizerChannel(neutralizer(), incoming=slow).beam_config(1e19, 1e17)
     assert fixed.charge_changing.cross_sections["gas"]["-"]["0"] == 1.2e-20
+
+
+def test_every_marker_keeps_its_own_power_and_direction() -> None:
+    """A marker of a tenth of the power hits the wall; the others pass."""
+    coarse = {"cell": 0.01, "max_iterations": 2}
+    beam = markers([0.0, 0.04], power=[9e5, 1e5], slope=np.array([0.0, 0.05]))
+    result = NeutralizerChannel(neutralizer(), incoming=beam, **coarse).solve()
+    assert result.transmission == pytest.approx(0.9, rel=1e-9)
+    # with the slope to the other side the same marker passes through the channel
+    beam = markers([0.0, 0.04], power=[9e5, 1e5], slope=np.array([0.0, -0.025]))
+    result = NeutralizerChannel(neutralizer(), incoming=beam, **coarse).solve()
+    assert result.transmission == pytest.approx(1.0, rel=1e-9)
+
+
+def test_the_neutrals_keep_the_divergence_of_the_markers() -> None:
+    slope = np.linspace(-5e-3, 5e-3, 9)
+    beam = markers(4.0 * slope, slope=slope)
+    result = NeutralizerChannel(
+        neutralizer(), incoming=beam, cell=0.01, max_iterations=2
+    ).solve()
+    assert result.transmission == pytest.approx(1.0, rel=1e-9)
+    assert result.neutral_divergence == pytest.approx(np.std(slope), rel=1e-6)
+
+
+def test_a_slanted_path_along_the_height_is_longer() -> None:
+    beam = markers([0.0])
+    beam.velocity[2] = 0.05 * beam.velocity[0]
+    result = NeutralizerChannel(
+        neutralizer(), incoming=beam, cell=0.01, max_iterations=2
+    ).solve()
+    assert result.path_fractions.sum() == pytest.approx(np.hypot(1.0, 0.05), rel=1e-6)
+
+
+@pytest.mark.parametrize("mode", ["fractions", "analog"])
+def test_a_beam_lost_on_the_walls_leaves_nothing_at_the_exit(mode) -> None:
+    beam = markers(np.linspace(-0.04, 0.04, 9), slope=0.05)
+    result = NeutralizerChannel(
+        neutralizer(), incoming=beam, cell=0.01, max_iterations=2, mode=mode
+    ).solve()
+    assert result.exit_fractions == {"-": 0.0, "0": 0.0, "+": 0.0}
+    assert result.transmission == 0.0
+    assert np.isnan(result.neutral_divergence)
+    assert 0.0 < result.path_fractions.sum() < 1.0
 
 
 def test_analog_mode_takes_markers() -> None:
@@ -493,6 +541,38 @@ def test_the_width_of_markers_is_that_of_the_sheet_alike() -> None:
     assert wide.width_at_entrance == given.width
     pencil = NeutralizerChannel(given, incoming=markers([0.01]))
     assert pencil.width_at_entrance == pencil.cell
+    point = NeutralizerChannel(given, incoming=markers(np.full(7, 0.013)))
+    assert point.width_at_entrance == point.cell
+    # a beam narrower than a cell keeps its width on every mesh
+    for cell in (0.001, 0.005, 0.01):
+        narrow = NeutralizerChannel(given, incoming=sheet(2000, 0.002), cell=cell)
+        assert narrow.width_at_entrance == pytest.approx(0.002, rel=1e-6)
+
+
+def test_the_plasma_compensates_markers_like_the_sheet() -> None:
+    """The markers' width, current and energy count, not those of the neutralizer's beam."""
+    thin = neutralizer(cusp=None, gas_inflow=3.0e20)
+    settings = {"cell": 0.01, "max_iterations": 20}
+    alike = NeutralizerChannel(
+        thin, beam_width=0.06, compensation="plasma", num_particles=40, **settings
+    ).solve()
+    # sparse electrons: the share is their density over the beam's
+    sparse = SimpleNamespace(electron_density=1e12, electron_temperature=0.0)
+    thin.beam = dataclasses.replace(thin.beam, energy=2e4, current=1.0)
+    channel = NeutralizerChannel(
+        thin, incoming=sheet(), compensation="plasma", **settings
+    )
+    result = channel.solve()
+    assert result.converged and alike.converged
+    assert 0.5 < result.compensation < 0.99
+    # 40 markers: their rms width is that of the sheet to 1 / 40^2
+    assert result.compensation == pytest.approx(alike.compensation, rel=1e-3)
+    assert result.neutral_fraction == pytest.approx(alike.neutral_fraction, rel=1e-4)
+    rate = 1e7 / (0.5 * thin.beam.mass * SPEED**2)
+    beam_density = rate / (SPEED * channel.width_at_entrance * thin.height)
+    assert channel.compensation_in(sparse) == pytest.approx(
+        1e12 / beam_density, rel=1e-6
+    )
 
 
 def test_the_compensation_setting_is_checked() -> None:

@@ -222,7 +222,8 @@ and the nodes along `x` follow it with cells that change in size smoothly
 `x_through` puts nodes at given positions, the faces and tips of the electrodes, so that their
 surfaces fall on the mesh. The field solve (patchwork's `NodalPoisson` on a graded axis), the
 staggered field, the space charge and both tracers use the physical cell sizes; refinement
-boxes, given or adaptive, split the graded cells evenly.
+boxes, given or adaptive, split the graded cells evenly. Adaptive boxes go where the field
+changes most across a cell, so a wide cell is refined at a weaker gradient than a narrow one.
 
 ```python
 grid = GridParams(
