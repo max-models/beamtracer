@@ -1166,15 +1166,18 @@ class BeamOptics(RunOutput):
     def state_moments(self, x: float, state: str) -> BeamMoments:
         """Return the moments at the plane ``x`` of the particles in one charge state.
 
-        The trajectories are weighted by their fraction in it.
+        The trajectories are weighted by their fraction in it. Where none in this state
+        crosses the plane, the current is 0 and the other moments are NaN.
         """
         changing = getattr(self.tracer, "charge_changing", None)
         if changing is None:
             raise ValueError("the beam has no charge changes")
         hits = self.plane(x)
-        assert hits.fractions is not None  # recorded with charge changes
         weighted = PlaneHits(hits.position_x)
-        share = hits.fractions[changing.states.index(state)]
+        if hits.fractions is None:  # nothing reached the plane
+            share = np.zeros(hits.current.size)
+        else:
+            share = hits.fractions[changing.states.index(state)]
         weighted.append(
             hits.point,
             hits.velocity,

@@ -19,7 +19,10 @@ the walls early feed the plasma less. The two are iterated to a fixed point
 
 The trace gives what the global model cannot: the transmission of each charge
 state to the exit, the beam lost on the walls, and the divergence of the
-neutrals. It needs ``globalplasma``::
+neutrals. The beam starts as a uniform sheet, or as the `beamtracer.beamline.Markers`
+that leave an accelerator (``incoming``): then the global model's beam has their
+particle rate and mean energy, and markers beside the opening miss the channel.
+It needs ``globalplasma``::
 
     uv pip install "beamtracer[neutralizer]"
 
@@ -28,18 +31,19 @@ The module was ``picnic.neutralizer``.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from methodcard import method
-from plasma_params.units import convert_units, to_unit, unit_field, unit_metadata
+from plasma_params.units import convert_units, to_unit, unit_field
 from scipy import constants
 
 from beamtracer.config import (
     BeamOpticsConfig,
     BeamSpecies,
     ChargeChangingParams,
+    ParticleBeam,
     SpaceChargeCompensation,
 )
 from beamtracer.model import BeamOptics
@@ -48,6 +52,8 @@ from beamtracer.sections import FieldBCs, FieldBoundaryCondition, GridParams
 if TYPE_CHECKING:
     from globalplasma import GlobalState
     from globalplasma.neutralizer import Neutralizer, NeutralizerResult
+
+    from beamtracer.beamline import Markers
 
 __all__ = ["NeutralizerChannel", "TracedNeutralizer"]
 
@@ -62,20 +68,58 @@ def _globalplasma():
     return globalplasma.neutralizer
 
 
+def _entrance(markers: Markers) -> Markers:
+    """The negative ions among ``markers`` that carry power, moved to the plane x = 0."""
+    if not np.all(markers.power >= 0.0) or not np.all(np.isfinite(markers.power)):
+        raise ValueError("the incoming markers need finite powers >= 0")
+    markers = markers.subset(np.flatnonzero(markers.power > 0.0))
+    names = {markers.states[index] for index in np.unique(markers.state)}
+    if names - {"-"}:
+        raise ValueError(
+            f"the incoming markers must all be in the state '-', not {sorted(names)}: "
+            "select them with Markers.subset"
+        )
+    if not np.all(np.isfinite(markers.position)) or not np.all(
+        np.isfinite(markers.velocity)
+    ):
+        raise ValueError("the incoming markers need finite positions and velocities")
+    if np.any(markers.velocity[0] <= 0.0):
+        raise ValueError("the incoming markers must move along +x")
+    markers = markers.drift_to(0.0)
+    markers.position[0] = 0.0
+    return markers
+
+
+def _in_opening(markers: Markers, width: float, height: float) -> np.ndarray:
+    """Which of the markers at the entrance are in the opening, its edges included."""
+    _, y, z = np.abs(markers.position)
+    return (y <= 0.5 * width) & (z <= 0.5 * height)
+
+
+def _particle_rates(markers: Markers, mass: float) -> np.ndarray:
+    """The particles per second of each marker: its power over its kinetic energy."""
+    return markers.power / (0.5 * mass * np.sum(markers.velocity**2, axis=0))
+
+
 @dataclass
 class TracedNeutralizer:
     """The fixed point of the traced beam and the plasma.
 
+    "Entering" are the particles in the channel's opening: all of a uniform sheet, and
+    of ``incoming`` markers those that do not miss it.
+
     Attributes:
-        exit_fractions: Particles reaching the exit in each state, per incoming particle.
-        transmission: Share of the incoming particles reaching the exit.
+        exit_fractions: Particles reaching the exit in each state, per entering particle.
+        transmission: Share of the entering particles reaching the exit.
         path_fractions: ``sum_k N_k int F_s ds / (N L)``, the fractions the plasma sees.
-        neutral_divergence: rms angle (rad) of the neutrals at the exit.
+        neutral_divergence: rms angle (rad) of the neutrals at the exit, NaN if none
+            gets there.
         plasma: The plasma's steady state.
         model: The last `beamtracer.model.BeamOptics` run.
         axis: The global model alone (the beam as a line integral along the axis).
         iterations: Fixed-point iterations.
         converged: Whether the fixed point converged.
+        missed: Share of the incoming particles that miss the opening.
     """
 
     exit_fractions: dict[str, float]
@@ -87,10 +131,11 @@ class TracedNeutralizer:
     axis: NeutralizerResult
     iterations: int
     converged: bool
+    missed: float = 0.0
 
     @property
     def neutral_fraction(self) -> float:
-        """Neutrals reaching the exit per incoming particle."""
+        """Neutrals reaching the exit per entering particle."""
         return self.exit_fractions["0"]
 
 
@@ -98,14 +143,17 @@ class TracedNeutralizer:
 @method(
     equations={
         "beam": r"J = \frac{I}{w_b H}, \qquad T_\perp = 2 E \theta^2",
+        "incoming": r"\dot N_k = \frac{P_k}{\frac12 m v_k^2}, \quad I_k = \frac{e \dot N_k}{H}, \qquad I = e \sum_k \dot N_k, \quad E = \frac{\sum_k P_k}{\sum_k \dot N_k}",
         "path_fractions": r"f_s = \frac{\sum_k N_k \int F_{s,k}\, ds}{\dot N L}, \qquad \dot N = \frac{I}{e H}",
         "relaxation": r"f \leftarrow (1 - \omega)\, f + \omega\, f_\mathrm{traced}, \qquad f \leftarrow f_\mathrm{traced} \text{ in the first iteration}",
         "convergence": r"\max_s |f_{\mathrm{traced}, s} - f_s| < \text{tolerance} \quad \text{and the plasma converged}",
         "exit": r"F_s^\mathrm{exit} = \frac{I_s(x_\mathrm{exit})}{e \dot N}",
     },
     assumptions=(
-        r"the channel's section in $(x, y)$, planar per metre of the height $H$; grounded walls at $y = \pm w/2$; the beam of width $w_b$ enters as negative ions, centred",
-        r"rms divergence $\theta = \sigma_\perp / v_0$, hence $T_\perp = 2 E \theta^2$; the space charge reduced by the plasma's `compensation`",
+        r"the channel's section in $(x, y)$, planar per metre of the height $H$; grounded walls at $y = \pm w/2$; the beam enters as negative ions",
+        r"without `incoming`: a centred uniform sheet of width $w_b$",
+        r"`incoming` markers: moved on straight lines to $x = 0$; those with $|y| > w/2$ or $|z| > H/2$ there miss the channel; the others are the trajectories, spread over the height (their $z$ is dropped, $v_z$ kept), and the channel's ends in $z$ take no particles",
+        r"the sheet's rms divergence $\theta = \sigma_\perp / v_0$, hence $T_\perp = 2 E \theta^2$; the space charge reduced by the plasma's `compensation`",
         r"the gas target at the plasma's gas target density, the plasma target at its electron density; the plasma model (globalplasma) takes the path fractions in place of fractions averaged along the axis",
         r"$\omega$ = `relaxation` (0.7); at most `max_iterations`, the last state returned with `converged=False` and no warning",
     ),
@@ -122,10 +170,15 @@ class NeutralizerChannel:
 
     Attributes:
         neutralizer: The channel, the beam, its cross sections and the plasma model.
-        beam_width: Width (m) of the beam at the entrance, centred in the channel.
-        divergence: rms angle (rad) of the beam at the entrance.
+        beam_width: Width (m) of a uniform beam at the entrance, centred in the channel.
+        incoming: Instead of ``beam_width``, the beam as negative-ion markers, e.g. of
+            `beamtracer.beamline.ApertureGrid.markers`: ``x = 0`` is the entrance, ``y``
+            (across the width) and ``z`` (along the height) count from the channel's
+            axis. The markers give the beam's current and energy, ``neutralizer.beam``
+            only its mass.
+        divergence: rms angle (rad) of the uniform beam at the entrance.
         cell: Mesh spacing (m).
-        num_particles: Trajectories.
+        num_particles: Trajectories of the uniform beam; every marker is one.
         compensation: Share of the beam's space charge the plasma compensates.
         relaxation: Under-relaxation of the path fractions between iterations.
         tolerance: Convergence (largest change of a path fraction).
@@ -137,13 +190,16 @@ class NeutralizerChannel:
         splitting: In analog mode, the trajectories an event splits one into.
         seed: In analog mode, the seed of the random numbers.
         settings: Entries of the ``BeamOptics`` configuration to override.
+        channel: The ``neutralizer`` with the beam that enters: the one it solves.
+        entering: The ``incoming`` markers in the opening, at the entrance.
+        missed: The share of the incoming particles beside it.
 
     ``beam_width``, ``divergence`` and ``cell`` take Quantities or strings too
     (``"10 mm"``, ``5 * u.mrad``).
     """
 
     neutralizer: Neutralizer
-    beam_width: float = field(metadata=unit_metadata("m"))
+    beam_width: float | None = unit_field("m", None)
     divergence: float = unit_field("rad", 0.0)
     cell: float = unit_field("m", 5.0e-3)
     num_particles: int = 200
@@ -156,23 +212,84 @@ class NeutralizerChannel:
     splitting: int = 1
     seed: int | None = 0
     settings: dict[str, Any] = field(default_factory=dict)
+    incoming: Markers | None = None
+    channel: Neutralizer = field(init=False, repr=False)
+    entering: Markers | None = field(init=False, repr=False, default=None)
+    missed: float = field(init=False, default=0.0)
+
+    def _enter(self, incoming: Markers) -> None:
+        """Take the markers in the opening as the beam, and give it to the global model."""
+        if self.divergence != 0.0:
+            raise ValueError("the incoming markers have their own divergence")
+        n = self.neutralizer
+        markers = _entrance(incoming)
+        inside = _in_opening(markers, n.width, n.height)
+        if not np.any(inside):
+            raise ValueError("no incoming marker enters the channel")
+        rates = _particle_rates(markers, n.beam.mass)
+        self.entering = markers.subset(np.flatnonzero(inside))
+        self.missed = float(rates[~inside].sum() / rates.sum())
+        rate = rates[inside].sum()
+        beam = replace(
+            n.beam,
+            energy=float(self.entering.power.sum() / rate / constants.e),
+            current=float(rate * constants.e),
+        )
+        self.channel = replace(n, beam=beam)
 
     def __post_init__(self) -> None:
         """Convert the units and validate the beam against the channel."""
         convert_units(self)
-        if not 0.0 < self.beam_width <= self.neutralizer.width:
-            raise ValueError(
-                "the beam must fit in the channel: 0 < beam_width <= width"
-            )
+        if (self.beam_width is None) == (self.incoming is None):
+            raise ValueError("give the beam as either beam_width or incoming markers")
         if not 0.0 <= self.compensation <= 1.0:
             raise ValueError("compensation must be in [0, 1]")
         if set(self.neutralizer.beam.initial) != {"-"}:
             raise NotImplementedError("the traced beam enters as negative ions")
+        self.channel = self.neutralizer
+        if self.incoming is not None:
+            self._enter(self.incoming)
+        elif not 0.0 < self.beam_width <= self.neutralizer.width:  # type: ignore[operator]
+            raise ValueError(
+                "the beam must fit in the channel: 0 < beam_width <= width"
+            )
+
+    def _beam(self) -> BeamSpecies | ParticleBeam:
+        """The traced beam, per metre of the channel's height."""
+        n, beam = self.channel, self.channel.beam
+        mass = beam.mass / constants.atomic_mass
+        if self.entering is not None:
+            position = self.entering.position.copy()
+            position[2] = 0.0  # the section stands for the whole height
+            rates = _particle_rates(self.entering, beam.mass)
+            return ParticleBeam(
+                "beam",
+                position.T,  # type: ignore[arg-type]
+                self.entering.velocity.T,  # type: ignore[arg-type]
+                rates * constants.e / n.height,  # type: ignore[arg-type]
+                charge=-1.0,
+                mass=mass,
+            )
+        assert self.beam_width is not None
+        return BeamSpecies(
+            "beam",
+            # the beam spans the channel's height: A/m^2 over its width
+            beam.current / (self.beam_width * n.height),
+            (0.0, -0.5 * self.beam_width),
+            (0.0, 0.5 * self.beam_width),
+            charge=-1.0,
+            mass=mass,
+            energy=beam.energy,
+            parallel_temperature=0.0,
+            # rms angle theta: transverse temperature 2 E theta^2
+            transverse_temperature=2.0 * beam.energy * self.divergence**2,
+            num_particles=self.num_particles,
+        )
 
     @property
     def exit_plane(self) -> float:
         """The plane (m) where the exit is measured, half a cell before the end."""
-        return self.neutralizer.length - 0.5 * self.cell
+        return self.channel.length - 0.5 * self.cell
 
     def beam_config(
         self, gas_density: float, plasma_density: float
@@ -183,7 +300,7 @@ class NeutralizerChannel:
         """
         gas_density = to_unit(gas_density, "m-3", "gas_density")
         plasma_density = to_unit(plasma_density, "m-3", "plasma_density")
-        n = self.neutralizer
+        n = self.channel
         beam = n.beam
         cells_x = round(n.length / self.cell)
         cells_y = round(n.width / self.cell)
@@ -207,6 +324,9 @@ class NeutralizerChannel:
         densities = {"gas": gas_density}
         if "plasma" in targets:
             densities["plasma"] = plasma_density
+        trajectories = (
+            self.num_particles if self.entering is None else len(self.entering)
+        )
         settings = {
             "grid": GridParams(
                 ndim=2,
@@ -218,26 +338,11 @@ class NeutralizerChannel:
             "bcs_field": FieldBCs(
                 x_lower=grounded, x_upper=grounded, y_lower=grounded, y_upper=grounded
             ),
-            "beams": [
-                BeamSpecies(
-                    "beam",
-                    # the beam spans the channel's height: A/m^2 over its width
-                    beam.current / (self.beam_width * n.height),
-                    (0.0, -0.5 * self.beam_width),
-                    (0.0, 0.5 * self.beam_width),
-                    charge=-1.0,
-                    mass=beam.mass / constants.atomic_mass,
-                    energy=beam.energy,
-                    parallel_temperature=0.0,
-                    # rms angle theta: transverse temperature 2 E theta^2
-                    transverse_temperature=2.0 * beam.energy * self.divergence**2,
-                    num_particles=self.num_particles,
-                )
-            ],
+            "beams": [self._beam()],
             "charge_changing": ChargeChangingParams(
                 cross_sections,
                 densities,
-                ionization={"gas": dict(n.data.gas_ionization)},
+                ionization={"gas": dict(data.gas_ionization)},
                 mode=self.mode,
                 splitting=self.splitting,
                 seed=self.seed,
@@ -247,7 +352,7 @@ class NeutralizerChannel:
             "relaxation": 0.7,
             "step_fraction": self.step_fraction,
             "diagnostic_planes": [self.exit_plane],
-            "save_trajectories": max(1, self.num_particles // 20),
+            "save_trajectories": max(1, trajectories // 20),
         }
         return BeamOpticsConfig(**{**settings, **self.settings})
 
@@ -257,7 +362,7 @@ class NeutralizerChannel:
 
     def path_fractions(self, model: BeamOptics) -> np.ndarray:
         """``sum_k N_k int F_s ds / (N L)`` of a traced beam."""
-        n = self.neutralizer
+        n = self.channel
         tallies = model.charge_tallies
         assert tallies is not None  # the beam changes charge
         # the tallies are per metre of height; the beam spans the height
@@ -267,7 +372,7 @@ class NeutralizerChannel:
     def solve(self) -> TracedNeutralizer:
         """Iterate the traced beam and the plasma to a fixed point."""
         _globalplasma()
-        n = self.neutralizer
+        n = self.channel
         axis = n.solve()
         state = axis.plasma
         mean: np.ndarray | None = None
@@ -310,4 +415,5 @@ class NeutralizerChannel:
             axis=axis,
             iterations=iterations,
             converged=converged,
+            missed=self.missed,
         )
