@@ -6,6 +6,7 @@ import time
 
 import numpy as np
 import pytest
+import xarray as xr
 from scipy import constants
 
 from beamtracer.apertures import BeamletLibrary, SourceMap, linear_profile
@@ -85,9 +86,7 @@ def test_an_even_source_without_kicks_is_the_copied_grid():
     assert np.array_equal(whole.velocity, copied.velocity)
     assert np.array_equal(whole.power, copied.power)
     assert np.array_equal(whole.beamlet, copied.beamlet)
-    assert beam.data.sizes == {
-        "aperture": 70, "cause": 0, "component": 4, "electrode": 0,
-    }  # fmt: skip
+    assert beam.data.sizes == {"aperture": 70, "cause": 0, "component": 4}
     assert np.allclose(beam.data["current"], 100.0 * AREA)
     assert np.allclose(beam.data["aim_y"], grid.slopes[0])
 
@@ -198,7 +197,7 @@ def power_library(axis: str, values: list[float]) -> BeamletLibrary:
     return BeamletLibrary.build({axis: values}, beamlet)
 
 
-def test_the_electrons_power_of_every_aperture():
+def test_the_electrons_power_of_every_aperture(tmp_path):
     lib, grid = power_library("current_density", [50.0, 100.0, 150.0]), layout()
     power = whole_grid(grid, EVEN, lib, AREA).data["electrode_power"]
     assert power.dims == ("aperture", "electrode") and power.attrs["units"] == "W"
@@ -206,15 +205,21 @@ def test_the_electrons_power_of_every_aperture():
     for name in ("grid", "plate"):
         total = float(power.sel(electrode=name).sum())
         assert total == pytest.approx(len(grid) * single[name], rel=1e-13)
-    tilted = whole_grid(grid, TILTED, lib, AREA).data
+    tilted = whole_grid(grid, TILTED, lib, AREA, kernel()).data
     density = tilted["current_density"].values
     assert np.ptp(density) > 50.0
     assert np.allclose(
         tilted["electrode_power"].sel(electrode="grid"), 2e-3 * density, rtol=1e-12
     )
     # a library without electrodes
-    bare = whole_grid(grid, EVEN, library(), AREA).data["electrode_power"]
-    assert bare.shape == (len(grid), 0)
+    bare = whole_grid(grid, EVEN, library(), AREA, kernel()).data
+    assert "electrode_power" not in bare and "electrode" not in bare.dims
+    # both kinds are written and read back
+    for name, data in (("tilted", tilted), ("bare", bare)):
+        path = tmp_path / f"{name}.nc"
+        data.to_netcdf(path, engine="scipy")
+        with xr.open_dataset(path, engine="scipy") as stored:
+            xr.testing.assert_equal(stored.load(), data)
 
 
 def test_an_aperture_that_is_switched_off_puts_no_electrons_on_the_grids():

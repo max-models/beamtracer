@@ -61,9 +61,10 @@ class GridBeam:
         data: Per aperture (dim ``aperture``): its ``y`` and ``z``, ``group``, the
             state fields, ``current`` (A), ``power`` (W), ``divergence_y`` and
             ``divergence_z`` (rms angles of its beamlet, rad), ``aim_y`` and ``aim_z``
-            (the slopes of its axis), ``electrode_power`` over ``electrode`` (W, the power
-            its electrons put on each electrode of the library), and ``kick`` over ``cause`` and ``component``
-            (`beamtracer.steering.CENTROID`).
+            (the slopes of its axis), and ``kick`` over ``cause`` and ``component``
+            (`beamtracer.steering.CENTROID`). With a library that has electrodes also
+            ``electrode_power`` over ``electrode`` (W): what the electrons of the
+            aperture put on each of them.
     """
 
     grid: ApertureGrid
@@ -209,11 +210,6 @@ def whole_grid(
             },
             "current": ("aperture", currents, {"units": "A"}),
             "power": ("aperture", power, {"units": "W"}),
-            "electrode_power": (
-                ("aperture", "electrode"),
-                electrode_power,
-                {"units": "W"},
-            ),
             "divergence_y": ("aperture", divergence[0], {"units": "rad"}),
             "divergence_z": ("aperture", divergence[1], {"units": "rad"}),
             "aim_y": ("aperture", grid.slopes[0], {"units": "rad"}),
@@ -228,9 +224,15 @@ def whole_grid(
             "y": ("aperture", y, {"units": "m"}),
             "z": ("aperture", z, {"units": "m"}),
             "group": ("aperture", label),
-            "electrode": np.array(library.electrodes, dtype=str),
             "cause": list(kicks),
             "component": list(CENTROID),
         },
     )
+    if library.electrodes:  # netCDF 3 reads no dimension of length 0 back
+        data = data.assign_coords(electrode=np.array(library.electrodes, dtype=str))
+        data["electrode_power"] = (
+            ("aperture", "electrode"),
+            electrode_power,
+            {"units": "W"},
+        )
     return GridBeam(grid, beamlets, data)
