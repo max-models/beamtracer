@@ -6,6 +6,7 @@ import time
 
 import numpy as np
 import pytest
+import xarray as xr
 from scipy import constants
 
 from beamtracer.apertures import BeamletLibrary, SourceMap, linear_profile
@@ -182,6 +183,60 @@ def test_a_dataset_of_the_whole_grid_and_its_errors():
         beam.cancelling_offsets(response(), names=("offset_y", "tilt"))
     with pytest.raises(ValueError, match="apart"):
         beam.cancelling_offsets(response(), names=("offset_y", "offset_y"))
+
+
+def power_library(axis: str, values: list[float]) -> BeamletLibrary:
+    """Electrons put 2 mW per unit of the axis on the grid and half of it on the plate."""
+
+    def beamlet(state):
+        beam = gaussian_beam(
+            50, power=1.0, speed=SPEED, width=0.5e-3, divergence=1e-3, state="-", seed=1,
+        )  # fmt: skip
+        return beam, {"grid": 2e-3 * state[axis], "plate": 1e-3 * state[axis]}
+
+    return BeamletLibrary.build({axis: values}, beamlet)
+
+
+def test_the_electrons_power_of_every_aperture(tmp_path):
+    lib, grid = power_library("current_density", [50.0, 100.0, 150.0]), layout()
+    power = whole_grid(grid, EVEN, lib, AREA).data["electrode_power"]
+    assert power.dims == ("aperture", "electrode") and power.attrs["units"] == "W"
+    single = lib.electrode_power({"current_density": 100.0})
+    for name in ("grid", "plate"):
+        total = float(power.sel(electrode=name).sum())
+        assert total == pytest.approx(len(grid) * single[name], rel=1e-13)
+    tilted = whole_grid(grid, TILTED, lib, AREA, kernel()).data
+    density = tilted["current_density"].values
+    assert np.ptp(density) > 50.0
+    assert np.allclose(
+        tilted["electrode_power"].sel(electrode="grid"), 2e-3 * density, rtol=1e-12
+    )
+    # a library without electrodes
+    bare = whole_grid(grid, EVEN, library(), AREA, kernel()).data
+    assert "electrode_power" not in bare and "electrode" not in bare.dims
+    # both kinds are written and read back
+    for name, data in (("tilted", tilted), ("bare", bare)):
+        path = tmp_path / f"{name}.nc"
+        data.to_netcdf(path, engine="scipy")
+        with xr.open_dataset(path, engine="scipy") as stored:
+            xr.testing.assert_equal(stored.load(), data)
+
+
+def test_an_aperture_that_is_switched_off_puts_no_electrons_on_the_grids():
+    """A library over the electron ratio alone does not know the current."""
+    lib, grid = power_library("electron_ratio", [0.5, 1.0]), layout()
+    source = SourceMap(
+        {
+            "current_density": lambda y, z: np.where(y > 0.0, 100.0, 0.0),
+            "electron_ratio": 0.8,
+        }
+    )
+    data = whole_grid(grid, source, lib, AREA).data
+    off = data["current"].values == 0.0
+    assert 0 < off.sum() < len(grid)
+    grid_power = data["electrode_power"].sel(electrode="grid").values
+    assert np.all(grid_power[off] == 0.0)
+    assert np.allclose(grid_power[~off], 1.6e-3, rtol=1e-12)
 
 
 def test_a_thousand_apertures_assemble_fast():

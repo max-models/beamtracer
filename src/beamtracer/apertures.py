@@ -328,6 +328,7 @@ def _mapped(markers: Markers, target: Mapping[str, Any]) -> Markers:
     equations={
         "weights": r"w_{\mathbf k} = \prod_a \left( (1 - t_a) [k_a = i_a] + t_a [k_a = i_a + 1] \right), \qquad t_a = \frac{s_a - s_{a, i_a}}{s_{a, i_a + 1} - s_{a, i_a}}",
         "moments": r"P = \sum_{\mathbf k} w_{\mathbf k} P_{\mathbf k}, \quad \mathbf m = \sum_{\mathbf k} w_{\mathbf k} \mathbf m_{\mathbf k}, \quad C = \sum_{\mathbf k} w_{\mathbf k} C_{\mathbf k} \quad (\text{also the state fractions, } \bar x, \bar v)",
+        "electrode_power": r"P_e = \sum_{\mathbf k} w_{\mathbf k} P_{e, \mathbf k} \quad (\text{the electrons' power on electrode } e)",
         "map": r"\mathbf u' = \mathbf m + C^{1/2} C_0^{-1/2} (\mathbf u - \mathbf m_0), \qquad \mathbf u = (y, y', z, z')",
     },
     assumptions=(
@@ -344,17 +345,27 @@ class BeamletLibrary:
             ``{"current_density": [...], "electron_ratio": [...]}``.
         beamlets: The beamlet at every point of the grid of ``axes``, in C order (the
             last axis fastest), as `Markers` at the exit plane.
+        electrodes: The names of the electrodes whose electron power is tabulated.
+        electrode_powers: ``(points, electrodes)`` the power (W) the electrons of one
+            aperture put on each of them, at every point.
 
     `build` traces the beamlets, `beamlet` gives the beamlet of any state inside the grid,
-    `moments` its moments, and `to_dataset` / `from_dataset` store the library.
+    `moments` its moments, `electrode_power` the electrons' power on the electrodes, and
+    `to_dataset` / `from_dataset` store the library.
     """
 
     def __init__(
         self,
         axes: Mapping[str, Sequence[float] | np.ndarray],
         beamlets: Sequence[Markers],
+        electrode_powers: Sequence[Mapping[str, float]] | None = None,
     ) -> None:
-        """Check the axes and that there is a beamlet for every point."""
+        """Check the axes and that there is a beamlet for every point.
+
+        ``electrode_powers`` are the electrons' powers of every point, ``{electrode: W}``
+        (`beamtracer.BeamOptics.electron_powers`); without them the library has no
+        electrodes.
+        """
         self.axes = {
             name: np.asarray(values, dtype=float) for name, values in axes.items()
         }
@@ -372,6 +383,25 @@ class BeamletLibrary:
         if len({b.states for b in self.beamlets}) != 1:
             raise ValueError("the beamlets of a library need the same states")
         self._moments = [beamlet_moments(b) for b in self.beamlets]
+        powers = (
+            [{}] * len(self.beamlets) if electrode_powers is None else electrode_powers
+        )
+        if len(powers) != len(self.beamlets):
+            raise ValueError(
+                f"electrode powers of {len(powers)} points for {len(self.beamlets)} beamlets"
+            )
+        self.electrodes = tuple(powers[0])
+        if any(set(p) != set(self.electrodes) for p in powers):
+            raise ValueError(
+                "the points of a library need the powers of the same electrodes"
+            )
+        self.electrode_powers = np.array(
+            [[float(p[name]) for name in self.electrodes] for p in powers]
+        ).reshape(len(powers), len(self.electrodes))
+        if not np.all(
+            np.isfinite(self.electrode_powers) & (self.electrode_powers >= 0.0)
+        ):
+            raise ValueError("the electrode powers need to be finite and >= 0")
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -386,23 +416,28 @@ class BeamletLibrary:
     def build(
         cls,
         axes: Mapping[str, Sequence[float] | np.ndarray],
-        beamlet: Callable[[dict[str, float]], Markers],
+        beamlet: Callable[
+            [dict[str, float]], Markers | tuple[Markers, dict[str, float]]
+        ],
         workers: int = 1,
     ) -> BeamletLibrary:
         """Trace the beamlet of every point of the grid of ``axes``.
 
         ``beamlet`` gives the markers of a state (a mapping from every axis name to its
         value), e.g. a `beamtracer.BeamOptics` run reduced with
-        `beamtracer.beamline.beamlet_markers`. With ``workers > 1`` the points are traced in
+        `beamtracer.beamline.beamlet_markers`; or the markers and the electrons' power on
+        the electrodes, ``{electrode: W}`` (`beamtracer.BeamOptics.electron_powers`), which
+        the library then tabulates too. With ``workers > 1`` the points are traced in
         that many processes: ``beamlet`` must then be an importable module-level function.
         """
         points = _grid_points(axes)
         if workers > 1:
             with ProcessPoolExecutor(workers, mp_context=default_context()) as pool:
-                beamlets = list(pool.map(beamlet, points))
+                results = list(pool.map(beamlet, points))
         else:
-            beamlets = [beamlet(point) for point in points]
-        return cls(axes, beamlets)
+            results = [beamlet(point) for point in points]
+        pairs = [r if isinstance(r, tuple) else (r, {}) for r in results]
+        return cls(axes, [markers for markers, _ in pairs], [p for _, p in pairs])
 
     def _cell(self, state: Mapping[str, float]) -> list[tuple[int, float]]:
         """The flat indices of the corners of the state's cell and their weights."""
@@ -442,6 +477,15 @@ class BeamletLibrary:
         for key in ("power", "fractions", "x", "speed", "mean", "covariance"):
             moments[key] = sum(w * self._moments[k][key] for k, w in corners)
         return moments
+
+    def electrode_power(self, state: Mapping[str, float]) -> dict[str, float]:
+        """The electrons' power (W) on each electrode for one aperture in ``state``.
+
+        Interpolated as the `moments`; empty for a library without electrodes.
+        """
+        corners = self._cell(state)
+        power = np.sum([w * self.electrode_powers[k] for k, w in corners], axis=0)
+        return {name: float(p) for name, p in zip(self.electrodes, power, strict=True)}
 
     def beamlet(self, state: Mapping[str, float], method: str = "mapped") -> Markers:
         """The beamlet of ``state``: at a point of the grid its own markers.
@@ -496,20 +540,44 @@ class BeamletLibrary:
             "state": (("point", "marker"), state),
             "count": ("point", count),
         }
+        if self.electrodes:  # netCDF 3 reads no dimension of length 0 back
+            coords["electrode"] = np.array(self.electrodes, dtype=str)
+            data["electrode_power"] = (
+                ("point", "electrode"),
+                self.electrode_powers,
+                {"units": "W"},
+            )
         for a, name in enumerate(self.names):
             data[f"index_{name}"] = ("point", index[:, a].astype(np.int32))
         return xr.Dataset(
             data,
-            coords={**coords, "component": ["x", "y", "z"]},
+            coords={
+                **coords,
+                "component": ["x", "y", "z"],
+            },
             attrs={
                 "names": ",".join(self.names),
                 "states": ",".join(self.beamlets[0].states),
+                "electrodes": ",".join(self.electrodes),
             },
         )
 
     @classmethod
     def from_dataset(cls, dataset: xr.Dataset) -> BeamletLibrary:
         """The library `to_dataset` stored."""
+        names_of_electrodes = dataset.attrs.get("electrodes")
+        if names_of_electrodes is None or (
+            names_of_electrodes and "electrode_power" not in dataset
+        ):
+            raise KeyError(
+                "the dataset has no 'electrode_power', the electrons' power on the "
+                "electrodes: it was stored by an older version, build the library again"
+            )
+        powers = None
+        if names_of_electrodes:
+            electrodes = [str(name) for name in dataset["electrode"].values]
+            table = dataset["electrode_power"].transpose("point", "electrode").values
+            powers = [dict(zip(electrodes, row, strict=True)) for row in table]
         names = str(dataset.attrs["names"]).split(",")
         states = tuple(str(dataset.attrs["states"]).split(","))
         axes = {name: dataset[f"axis_{name}"].values for name in names}
@@ -525,4 +593,4 @@ class BeamletLibrary:
                     states,
                 )
             )
-        return cls(axes, beamlets)
+        return cls(axes, beamlets, powers)

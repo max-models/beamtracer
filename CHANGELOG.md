@@ -5,8 +5,15 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `BeamOptics.electron_powers`: the power the electrons put on every electrode (3D).
+  `BeamletLibrary` tabulates it over the state of an aperture (`electrode_power`), and
+  `whole_grid` gives it per aperture and electrode.
+
 ### Changed
 
+- `BeamletLibrary.from_dataset` refuses a library stored without `electrode_power`.
 - `Field` comes from patchwork, which holds the fields of the former `mpifield` package.
 
 ### Fixed

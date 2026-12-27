@@ -1100,28 +1100,14 @@ class BeamOptics(RunOutput):
         """With charge changes, every trajectory's charge-state fractions where it ended."""
         return self.state.trace.fractions
 
-    def electrode_power(self, name: str, species: str | None = None) -> float:
-        """Return the kinetic power [W] the beam puts on the electrode ``name`` (3D).
-
-        The sum over the trajectories that end on it of their particle rate
-        ``|I| / (|q| e)`` times their kinetic energy where they end, the first point
-        of their last step inside the electrode. Of one species (by name) or of all.
-        With symmetry planes it is the power of the modelled part. Secondary and
-        reflected particles are not followed.
-        """
-        if not isinstance(self.mesh, IonOpticsMesh3D):
-            raise ValueError("electrode_power needs a 3D grid")
-        electrodes = list(self.config.objects)
-        if name not in electrodes:
-            raise KeyError(f"no electrode {name!r}; known: {electrodes}")
-        wanted = None if species is None else self.species_names.index(species)
+    def _electrode_power(self, electrode: int, wanted: np.ndarray) -> float:
+        """The power on an electrode, by its number, of the species ``wanted`` is true for."""
         trace = self.state.trace
-        hit = (trace.status == ELECTRODE) & (trace.electrode == electrodes.index(name))
-        if wanted is not None:
-            hit &= trace.species == wanted
         # the 3D tracer records all three
         assert trace.current is not None and trace.species is not None
         assert trace.end_velocity is not None
+        hit = (trace.status == ELECTRODE) & (trace.electrode == electrode)
+        hit &= wanted[trace.species]
         kind = trace.species[hit]
         velocity = trace.end_velocity[:, hit]
         speed2 = np.sum(velocity**2, axis=0)
@@ -1136,6 +1122,46 @@ class BeamOptics(RunOutput):
             np.abs(self.species_charge[kind]) * constants.e
         )
         return float(np.sum(rate * energy))
+
+    def electrode_power(self, name: str, species: str | None = None) -> float:
+        """Return the kinetic power [W] the beam puts on the electrode ``name`` (3D).
+
+        The sum over the trajectories that end on it of their particle rate
+        ``|I| / (|q| e)`` times their kinetic energy where they end, the first point
+        of their last step inside the electrode. Of one species (by name) or of all.
+        With symmetry planes it is the power of the modelled part. Secondary and
+        reflected particles are not followed.
+        """
+        if not isinstance(self.mesh, IonOpticsMesh3D):
+            raise ValueError("electrode_power needs a 3D grid")
+        electrodes = list(self.config.objects)
+        if name not in electrodes:
+            raise KeyError(f"no electrode {name!r}; known: {electrodes}")
+        wanted = np.ones(len(self.species_names), dtype=bool)
+        if species is not None:
+            wanted = np.arange(wanted.size) == self.species_names.index(species)
+        return self._electrode_power(electrodes.index(name), wanted)
+
+    def electron_powers(self, mirror: Sequence[str] = ()) -> dict[str, float]:
+        """Return the power [W] the electrons put on every electrode, by name (3D).
+
+        The `electrode_power` of all beams that are electrons (their charge and mass);
+        zero on an electrode they miss, and on all of them in a run without electrons.
+        ``mirror`` are the axes (``"y"``, ``"z"``) with a symmetry plane, as in
+        `beamtracer.beamline.beamlet_markers_3d`: each doubles the power of the modelled
+        part, so the result is that of the whole aperture.
+        """
+        if not set(mirror) <= {"y", "z"}:
+            raise ValueError(f"mirror planes are 'y' and 'z', got {tuple(mirror)}")
+        if not isinstance(self.mesh, IonOpticsMesh3D):
+            raise ValueError("electron_powers needs a 3D grid")
+        electrons = (self.species_charge == -1.0) & np.isclose(
+            self.species_mass, constants.m_e, rtol=1e-3, atol=0.0
+        )
+        return {
+            name: 2 ** len(set(mirror)) * self._electrode_power(number, electrons)
+            for number, name in enumerate(self.config.objects)
+        }
 
     def state_moments(self, x: float, state: str) -> BeamMoments:
         """Return the moments at the plane ``x`` of the particles in one charge state.

@@ -90,7 +90,7 @@ scripts/check_pypi_dependencies.py   CI check that main uses PyPI dependencies o
 | `neighbour_kernel`, `NeighbourKernel`, `aperture_plate`, `aperture_beamlets` | `neighbours.py` | The kick of a beamlet per ampere of a neighbour (and per closed aperture) from the runs of a small array; summed over a grid. |
 | `whole_grid`, `GridBeam` | `assembly.py` | Every aperture's beamlet from the library and its kicks (neighbours, plate, perturbations) as its aim; per-aperture dataset; the offsets that cancel the kicks. |
 | `SourceMap` | `apertures.py` | The state of every aperture of an `ApertureGrid` from fields over the grid (cell averages), and its current. |
-| `BeamletLibrary`, `beamlet_moments` | `apertures.py` | Beamlets traced on a tensor grid of states, interpolated: moments multilinearly, the nearest point's markers mapped onto them; `to_dataset`/`from_dataset`. |
+| `BeamletLibrary`, `beamlet_moments` | `apertures.py` | Beamlets traced on a tensor grid of states, interpolated: moments multilinearly, the nearest point's markers mapped onto them; the electrons' power on each electrode (`electrode_power`, from `BeamOptics.electron_powers`); `to_dataset`/`from_dataset`. |
 | `BeamMoments`, `plane_moments`, `mismatch` | `solver/diagnostics.py` | Current-weighted moments at a plane. |
 | `NeutralizerChannel`, `TracedNeutralizer` | `neutralizer.py` | Fixed-point iteration between a traced channel and globalplasma's `Neutralizer` (`solve()`). |
 | `Markers`, `ApertureGrid`, `Duct`, `FieldRegion`, `Calorimeter`, `beamline_summary` | `beamline.py` | 3D markers after the accelerator; straight-line duct with reionization; Boris push in static fields (residual-ion dump, stray field); calorimeter power maps and fits. |

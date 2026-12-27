@@ -62,7 +62,9 @@ class GridBeam:
             state fields, ``current`` (A), ``power`` (W), ``divergence_y`` and
             ``divergence_z`` (rms angles of its beamlet, rad), ``aim_y`` and ``aim_z``
             (the slopes of its axis), and ``kick`` over ``cause`` and ``component``
-            (`beamtracer.steering.CENTROID`).
+            (`beamtracer.steering.CENTROID`). With a library that has electrodes also
+            ``electrode_power`` over ``electrode`` (W): what the electrons of the
+            aperture put on each of them.
     """
 
     grid: ApertureGrid
@@ -154,7 +156,9 @@ def whole_grid(
         method: How the library gives a beamlet between its points (``"mapped"`` or
             ``"mixture"``).
 
-    Returns the `GridBeam`: its `GridBeam.markers` are the beam after the grids.
+    Returns the `GridBeam`: its `GridBeam.markers` are the beam after the grids. An
+    aperture with a current density of 0 is switched off: its electrons put no power on
+    the electrodes.
     """
     count = len(layout)
     states = source.states(layout)
@@ -169,12 +173,15 @@ def whole_grid(
     if perturbations and response is None:
         raise ValueError("perturbations need the steering response")
     beamlets, power, divergence = [], np.zeros(count), np.zeros((2, count))
+    electrode_power = np.zeros((count, len(library.electrodes)))
     for index in range(count):
         state = {name: float(states[name][index]) for name in library.names}
         beamlets.append(library.beamlet(state, method))
         moments = library.moments(state)
         power[index] = moments["power"]
         divergence[:, index] = np.sqrt(np.diag(moments["covariance"])[[1, 3]])
+        if currents[index] != 0.0:
+            electrode_power[index] = list(library.electrode_power(state).values())
     kicks: dict[str, np.ndarray] = {}
     if kernel is not None:
         kicks[NEIGHBOURS], kicks[PLATE] = _group_kicks(kernel, layout, label, currents)
@@ -221,4 +228,11 @@ def whole_grid(
             "component": list(CENTROID),
         },
     )
+    if library.electrodes:  # netCDF 3 reads no dimension of length 0 back
+        data = data.assign_coords(electrode=np.array(library.electrodes, dtype=str))
+        data["electrode_power"] = (
+            ("aperture", "electrode"),
+            electrode_power,
+            {"units": "W"},
+        )
     return GridBeam(grid, beamlets, data)
