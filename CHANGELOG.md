@@ -7,6 +7,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `beamtracer.spectroscopy`: `beam_spectra` gives the Doppler-shifted light of a beam (beam
+  emission spectroscopy) in the view of each `LineOfSight`, from the markers, the gas density
+  and an excitation cross section; `line_spectrum` does so for sources given as plain arrays, and
+  `peak_moments` gives a peak's centre and width.
 - `adaptive_refinement` works on a graded beam axis (`GridParams(x_spacing=...)`): the boxes
   follow the nodes of the graded axis.
 - `BeamOptics.electron_powers`: the power the electrons put on every electrode (3D).
