@@ -11,7 +11,8 @@ the axis. `NeutralizerChannel` traces the beam instead: a
 ``(x, y)`` (planar, per unit height), grounded walls at ``y = +-w/2``, every
 trajectory carrying its charge-state fractions on the gas and the plasma of the
 global model (`beamtracer.solver.charge_changing`), its space charge
-reduced by the plasma's ``compensation``. From the trace the global model takes
+reduced by the plasma's ``compensation``, a number or the one that follows from the
+plasma's Debye length (`plasma_compensation`). From the trace the global model takes
 its beam sources: the path-integrated fractions ``sum_k N_k int F_s ds / (N L)``
 in place of the fractions averaged along the axis, so beam particles lost to
 the walls early feed the plasma less. The two are iterated to a fixed point
@@ -55,7 +56,7 @@ if TYPE_CHECKING:
 
     from beamtracer.beamline import Markers
 
-__all__ = ["NeutralizerChannel", "TracedNeutralizer"]
+__all__ = ["NeutralizerChannel", "TracedNeutralizer", "plasma_compensation"]
 
 
 def _globalplasma():
@@ -101,6 +102,64 @@ def _particle_rates(markers: Markers, mass: float) -> np.ndarray:
     return markers.power / (0.5 * mass * np.sum(markers.velocity**2, axis=0))
 
 
+@method(
+    equations={
+        "potential": r"\phi'' - \frac{\phi}{\lambda_D^2} = -\frac{\rho_b}{\varepsilon_0}\, \theta(a - |y|), \qquad \phi(\pm W) = 0, \qquad \lambda_D^2 = \frac{\varepsilon_0 T_e}{e\, n_e}",
+        "screened": r"f_D = 1 - \frac{E(a)}{\rho_b a / \varepsilon_0} = 1 - \frac{\lambda_D}{a} \frac{\sinh(a / \lambda_D) \cosh((W - a) / \lambda_D)}{\cosh(W / \lambda_D)}",
+        "compensation": r"f = \min(f_D,\, n_e / n_b)",
+    },
+    assumptions=(
+        r"a uniform slab beam of half-width $a$ in the middle between grounded walls at $\pm W$; the plasma's electrons answer its potential linearly, the ions stay where they are",
+        r"$f$ is the compensated share of the beam's charge, averaged over the beam: it gives the field at the beam's edge exactly, the field inside only on average",
+        r"a beam of negative ions expels electrons, and no more than there are: $f \le n_e / n_b$",
+        r"the plasma does not flow, and there is no magnetic field",
+    ),
+)
+def plasma_compensation(
+    beam_width: float,
+    channel_width: float,
+    *,
+    electron_density: float,
+    electron_temperature: float,
+    beam_density: float = 0.0,
+) -> float:
+    """The share of a negative beam's space charge that a plasma compensates.
+
+    A beam of ``beam_width`` in the middle of a channel of ``channel_width`` (m) expels
+    electrons of ``electron_density`` (m^-3) and ``electron_temperature`` (eV) until the
+    ions left behind screen it over a Debye length; ``beam_density`` (m^-3) limits the
+    share to ``electron_density / beam_density``. All take Quantities or strings too.
+    """
+    beam_width = to_unit(beam_width, "m", "beam_width")
+    channel_width = to_unit(channel_width, "m", "channel_width")
+    n_e = to_unit(electron_density, "m-3", "electron_density")
+    t_e = to_unit(electron_temperature, "eV", "electron_temperature")
+    n_b = to_unit(beam_density, "m-3", "beam_density")
+    if not 0.0 < beam_width <= channel_width < np.inf:
+        raise ValueError(
+            "the beam must fit in the channel: 0 < beam_width <= channel_width"
+        )
+    for name, value in (
+        ("electron_density", n_e),
+        ("electron_temperature", t_e),
+        ("beam_density", n_b),
+    ):
+        if not 0.0 <= value < np.inf:
+            raise ValueError(f"{name} must be finite and >= 0, got {value}")
+    if n_e == 0.0:
+        return 0.0
+    limit = min(1.0, n_e / n_b) if n_b > 0.0 else 1.0
+    debye = np.sqrt(constants.epsilon_0 * t_e / (constants.e * n_e))
+    if debye == 0.0:
+        return limit
+    # sinh(a) cosh(b) / cosh(a + b) with the growing exponentials divided out
+    a = 0.5 * beam_width / debye
+    b = 0.5 * (channel_width - beam_width) / debye
+    edge = -np.expm1(-2.0 * a) * (1.0 + np.exp(-2.0 * b))
+    screened = 1.0 - edge / (2.0 * a * (1.0 + np.exp(-2.0 * (a + b))))
+    return float(np.clip(screened, 0.0, limit))
+
+
 @dataclass
 class TracedNeutralizer:
     """The fixed point of the traced beam and the plasma.
@@ -119,6 +178,7 @@ class TracedNeutralizer:
         iterations: Fixed-point iterations.
         converged: Whether the fixed point converged.
         missed: Share of the incoming particles that miss the opening.
+        compensation: The compensated share of the beam's space charge it was traced with.
     """
 
     exit_fractions: dict[str, float]
@@ -131,6 +191,7 @@ class TracedNeutralizer:
     iterations: int
     converged: bool
     missed: float = 0.0
+    compensation: float = 1.0
 
     @property
     def neutral_fraction(self) -> float:
@@ -146,13 +207,14 @@ class TracedNeutralizer:
         "path_fractions": r"f_s = \frac{\sum_k N_k \int F_{s,k}\, ds}{\dot N L}, \qquad \dot N = \frac{I}{e H}",
         "relaxation": r"f \leftarrow (1 - \omega)\, f + \omega\, f_\mathrm{traced}, \qquad f \leftarrow f_\mathrm{traced} \text{ in the first iteration}",
         "convergence": r"\max_s |f_{\mathrm{traced}, s} - f_s| < \text{tolerance} \quad \text{and the plasma converged}",
+        "compensation": r"\text{`compensation=\"plasma\"`: } f_c = f_c(w_b, w, n_e, T_e, n_b), \quad n_b = \frac{\dot N}{v_0 w_b H}, \quad |\Delta f_c| < \text{tolerance too}",
         "exit": r"F_s^\mathrm{exit} = \frac{I_s(x_\mathrm{exit})}{e \dot N}",
     },
     assumptions=(
         r"the channel's section in $(x, y)$, planar per metre of the height $H$; grounded walls at $y = \pm w/2$; the beam enters as negative ions",
         r"without `incoming`: a centred uniform sheet of width $w_b$",
         r"`incoming` markers: moved on straight lines to $x = 0$; those with $|y| > w/2$ or $|z| > H/2$ there miss the channel; the others are the trajectories, spread over the height (their $z$ is dropped, $v_z$ kept), and the channel's ends in $z$ take no particles",
-        r"the sheet's rms divergence $\theta = \sigma_\perp / v_0$, hence $T_\perp = 2 E \theta^2$; the space charge reduced by the plasma's `compensation`",
+        r"the sheet's rms divergence $\theta = \sigma_\perp / v_0$, hence $T_\perp = 2 E \theta^2$; the space charge reduced by the plasma's `compensation`, the same all along the channel; from the plasma it is that of `plasma_compensation`, with the width $w_b$ of markers that of the uniform sheet with their rms width $\sqrt{12}\, \sigma_y$, at least a cell and at most the channel's",
         r"the gas target at the plasma's gas target density, the plasma target at its electron density; the plasma model (globalplasma) takes the path fractions in place of fractions averaged along the axis",
         r"$\omega$ = `relaxation` (0.7); at most `max_iterations`, the last state returned with `converged=False` and no warning",
     ),
@@ -162,6 +224,7 @@ class TracedNeutralizer:
     components=(
         "beamtracer.model.BeamOptics",
         "beamtracer.solver.charge_changing.ChargeChanging",
+        "beamtracer.neutralizer.plasma_compensation",
     ),
 )
 class NeutralizerChannel:
@@ -178,7 +241,9 @@ class NeutralizerChannel:
         divergence: rms angle (rad) of the uniform beam at the entrance.
         cell: Mesh spacing (m).
         num_particles: Trajectories of the uniform beam; every marker is one.
-        compensation: Share of the beam's space charge the plasma compensates.
+        compensation: Share of the beam's space charge the plasma compensates, or
+            ``"plasma"``: the share that follows from the plasma's density and
+            temperature (`plasma_compensation`).
         relaxation: Under-relaxation of the path fractions between iterations.
         tolerance: Convergence (largest change of a path fraction).
         max_iterations: Fixed-point iterations at most.
@@ -202,7 +267,7 @@ class NeutralizerChannel:
     divergence: float = unit_field("rad", 0.0)
     cell: float = unit_field("m", 5.0e-3)
     num_particles: int = 200
-    compensation: float = 1.0
+    compensation: float | str = 1.0
     relaxation: float = 0.7
     tolerance: float = 1.0e-5
     max_iterations: int = 50
@@ -241,7 +306,10 @@ class NeutralizerChannel:
         convert_units(self)
         if (self.beam_width is None) == (self.incoming is None):
             raise ValueError("give the beam as either beam_width or incoming markers")
-        if not 0.0 <= self.compensation <= 1.0:
+        if isinstance(self.compensation, str):
+            if self.compensation != "plasma":
+                raise ValueError("compensation is a number or 'plasma'")
+        elif not 0.0 <= self.compensation <= 1.0:
             raise ValueError("compensation must be in [0, 1]")
         if set(self.neutralizer.beam.initial) != {"-"}:
             raise NotImplementedError("the traced beam enters as negative ions")
@@ -290,13 +358,51 @@ class NeutralizerChannel:
         """The plane (m) where the exit is measured, half a cell before the end."""
         return self.neutralizer.length - 0.5 * self.cell
 
+    @property
+    def width_at_entrance(self) -> float:
+        """The width (m) of the beam that enters.
+
+        That of ``incoming`` markers is the width of the uniform sheet with their rms
+        width, at least a cell (the mesh spreads the charge over it) and at most the
+        channel's width.
+        """
+        if self.entering is None:
+            assert self.beam_width is not None
+            return self.beam_width
+        rates = _particle_rates(self.entering, self.channel.beam.mass)
+        y = self.entering.position[1]
+        variance = np.average((y - np.average(y, weights=rates)) ** 2, weights=rates)
+        return float(np.clip(np.sqrt(12.0 * variance), self.cell, self.channel.width))
+
+    def compensation_in(self, plasma: GlobalState) -> float:
+        """The compensated share of the beam's space charge in the given plasma."""
+        if not isinstance(self.compensation, str):
+            return self.compensation
+        n, beam, width = self.channel, self.channel.beam, self.width_at_entrance
+        speed = np.sqrt(2.0 * beam.energy * constants.e / beam.mass)
+        return plasma_compensation(
+            width,
+            n.width,
+            electron_density=plasma.electron_density,
+            electron_temperature=plasma.electron_temperature,
+            beam_density=beam.particle_rate / (speed * width * n.height),
+        )
+
     def beam_config(
-        self, gas_density: float, plasma_density: float
+        self,
+        gas_density: float,
+        plasma_density: float,
+        compensation: float | None = None,
     ) -> BeamOpticsConfig:
         """The ``BeamOptics`` case of the channel at the given target densities (m^-3).
 
-        The densities take Quantities or strings too.
+        The densities take Quantities or strings too. ``compensation`` is the channel's
+        by default, and needed here when that is ``"plasma"``.
         """
+        if compensation is None:
+            if isinstance(self.compensation, str):
+                raise ValueError("give the compensation: the channel's is 'plasma'")
+            compensation = self.compensation
         gas_density = to_unit(gas_density, "m-3", "gas_density")
         plasma_density = to_unit(plasma_density, "m-3", "plasma_density")
         n = self.channel
@@ -346,8 +452,8 @@ class NeutralizerChannel:
                 splitting=self.splitting,
                 seed=self.seed,
             ),
-            "compensation": [SpaceChargeCompensation(0.0, n.length, self.compensation)],
-            "iterations": 1 if self.compensation >= 1.0 else 10,
+            "compensation": [SpaceChargeCompensation(0.0, n.length, compensation)],
+            "iterations": 1 if compensation >= 1.0 else 10,
             "relaxation": 0.7,
             "step_fraction": self.step_fraction,
             "diagnostic_planes": [self.exit_plane],
@@ -355,9 +461,15 @@ class NeutralizerChannel:
         }
         return BeamOpticsConfig(**{**settings, **self.settings})
 
-    def trace(self, gas_density: float, plasma_density: float) -> BeamOptics:
-        """Run the beam through the channel at the given target densities."""
-        return BeamOptics(self.beam_config(gas_density, plasma_density)).run()
+    def trace(
+        self,
+        gas_density: float,
+        plasma_density: float,
+        compensation: float | None = None,
+    ) -> BeamOptics:
+        """Run the beam through the channel; the arguments are those of `beam_config`."""
+        config = self.beam_config(gas_density, plasma_density, compensation)
+        return BeamOptics(config).run()
 
     def path_fractions(self, model: BeamOptics) -> np.ndarray:
         """``sum_k N_k int F_s ds / (N L)`` of a traced beam."""
@@ -376,12 +488,16 @@ class NeutralizerChannel:
         state = axis.plasma
         mean: np.ndarray | None = None
         model: BeamOptics | None = None
+        compensation = self.compensation_in(state)
+        used = compensation
         converged = False
         iterations = 0
         for _ in range(self.max_iterations):
             iterations += 1
             model = self.trace(
-                n.gas_target_density(state.densities), state.electron_density
+                n.gas_target_density(state.densities),
+                state.electron_density,
+                compensation,
             )
             traced = self.path_fractions(model)
             change = np.inf if mean is None else float(np.max(np.abs(traced - mean)))
@@ -392,6 +508,8 @@ class NeutralizerChannel:
             )
             plasma_model = n.plasma_model(mean, state.gas_temperature)
             state = plasma_model.steady_state(state)
+            used, compensation = compensation, self.compensation_in(state)
+            change = max(change, abs(compensation - used))
             if change < self.tolerance and state.converged:
                 converged = True
                 break
@@ -415,4 +533,5 @@ class NeutralizerChannel:
             iterations=iterations,
             converged=converged,
             missed=self.missed,
+            compensation=used,
         )

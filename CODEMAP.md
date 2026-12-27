@@ -205,7 +205,7 @@ designs from the `Record` and the others serially or in a `WorkerPool`.
 - Beam moments, emittance, Twiss -> `solver/diagnostics.py: plane_moments`.
 - Negative-ion extraction -> `config.py: NegativeExtractionPlasma`, `solver/poisson.py:
   BoltzmannIons`, `optimization/beamlet.py`, `examples/negative_ion_extraction_optics.py`.
-- Neutralizer coupling -> `neutralizer.py: NeutralizerChannel.solve`, `path_fractions`.
+- Neutralizer coupling -> `neutralizer.py: NeutralizerChannel.solve`, `path_fractions`; its space charge -> `plasma_compensation`.
 - Beam emission spectra -> `spectroscopy.py: beam_spectra`, `line_spectrum`, `peak_moments`.
 - Duct reionization, residual-ion dump, calorimeter -> `beamline.py: Duct.trace`,
   `FieldRegion.trace`, `Calorimeter.measure`, `fit_footprint`.

@@ -7,6 +7,9 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `NeutralizerChannel(compensation="plasma")` takes the compensation of the beam's space charge
+  from the Debye length of the channel's own plasma (`plasma_compensation`);
+  `TracedNeutralizer.compensation` gives it.
 - `NeutralizerChannel(neutralizer, incoming=markers)` takes the beam that leaves an accelerator
   (the `Markers` of an `ApertureGrid`) instead of a uniform sheet; markers beside the opening
   are counted in `TracedNeutralizer.missed`.
