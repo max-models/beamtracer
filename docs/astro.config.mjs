@@ -32,6 +32,7 @@ export default defineDocs({
 			'beamtracer.neutralizer': 'Neutralizer',
 			'beamtracer.beamline': 'Beamline',
 			'beamtracer.particles': 'Particles',
+			'beamtracer.spectroscopy': 'Spectroscopy',
 			'beamtracer.apertures': 'Apertures',
 			'beamtracer.steering': 'Steering',
 			'beamtracer.magnets': 'Grid magnets',
