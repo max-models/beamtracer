@@ -107,12 +107,6 @@ class LineOfSight:
         object.__setattr__(self, "lens", tuple(lens.tolist()))
         object.__setattr__(self, "direction", tuple((direction / length).tolist()))
 
-    def contains(self, points: np.ndarray) -> np.ndarray:
-        """Whether each of the points ``(3, N)`` is in view (in front of the lens)."""
-        along, across = self._split(np.asarray(points, dtype=float), self.lens)
-        width = self.radius + along * np.tan(self.acceptance)
-        return (along > 0.0) & (np.linalg.norm(across, axis=0) <= width)
-
     def _split(
         self, vectors: np.ndarray, origin: Sequence[float] = (0.0, 0.0, 0.0)
     ) -> tuple[np.ndarray, np.ndarray]:
@@ -121,6 +115,12 @@ class LineOfSight:
         q = vectors - np.array(origin)[:, None]
         along = axis @ q
         return along, q - np.outer(axis, along)
+
+    def contains(self, points: np.ndarray) -> np.ndarray:
+        """Whether each of the points ``(3, N)`` is in view (in front of the lens)."""
+        along, across = self._split(np.asarray(points, dtype=float), self.lens)
+        width = self.radius + along * np.tan(self.acceptance)
+        return (along > 0.0) & (np.linalg.norm(across, axis=0) <= width)
 
     def lens_points(self, num: int) -> np.ndarray:
         """``(3, num)`` points of equal area on the lens (a sunflower pattern)."""
