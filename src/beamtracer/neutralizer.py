@@ -216,23 +216,6 @@ class NeutralizerChannel:
     entering: Markers | None = field(init=False, repr=False, default=None)
     missed: float = field(init=False, default=0.0)
 
-    def __post_init__(self) -> None:
-        """Convert the units and validate the beam against the channel."""
-        convert_units(self)
-        if (self.beam_width is None) == (self.incoming is None):
-            raise ValueError("give the beam as either beam_width or incoming markers")
-        if not 0.0 <= self.compensation <= 1.0:
-            raise ValueError("compensation must be in [0, 1]")
-        if set(self.neutralizer.beam.initial) != {"-"}:
-            raise NotImplementedError("the traced beam enters as negative ions")
-        self.channel = self.neutralizer
-        if self.incoming is not None:
-            self._enter(self.incoming)
-        elif not 0.0 < self.beam_width <= self.neutralizer.width:  # type: ignore[operator]
-            raise ValueError(
-                "the beam must fit in the channel: 0 < beam_width <= width"
-            )
-
     def _enter(self, incoming: Markers) -> None:
         """Take the markers in the opening as the beam, and give it to the global model."""
         if self.divergence != 0.0:
@@ -252,6 +235,23 @@ class NeutralizerChannel:
             current=float(rate * constants.e),
         )
         self.channel = replace(n, beam=beam)
+
+    def __post_init__(self) -> None:
+        """Convert the units and validate the beam against the channel."""
+        convert_units(self)
+        if (self.beam_width is None) == (self.incoming is None):
+            raise ValueError("give the beam as either beam_width or incoming markers")
+        if not 0.0 <= self.compensation <= 1.0:
+            raise ValueError("compensation must be in [0, 1]")
+        if set(self.neutralizer.beam.initial) != {"-"}:
+            raise NotImplementedError("the traced beam enters as negative ions")
+        self.channel = self.neutralizer
+        if self.incoming is not None:
+            self._enter(self.incoming)
+        elif not 0.0 < self.beam_width <= self.neutralizer.width:  # type: ignore[operator]
+            raise ValueError(
+                "the beam must fit in the channel: 0 < beam_width <= width"
+            )
 
     def _beam(self) -> BeamSpecies | ParticleBeam:
         """The traced beam, per metre of the channel's height."""
