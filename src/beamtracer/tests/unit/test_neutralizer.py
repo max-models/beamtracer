@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import warnings
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -435,6 +436,42 @@ def test_the_compensation_follows_from_the_channels_own_plasma() -> None:
     assert fixed.solve().neutral_divergence == pytest.approx(
         result.neutral_divergence, rel=1e-3
     )
+
+
+def test_the_compensation_is_iterated_with_the_plasma() -> None:
+    """So little plasma that a part of the beam is lost, and the plasma with it."""
+    thin = neutralizer(cusp=None, gas_inflow=2e19)
+    channel = NeutralizerChannel(
+        thin, beam_width=0.08, compensation="plasma", cell=0.01, num_particles=10
+    )
+    result = channel.solve()
+    assert result.converged
+    assert result.transmission < 0.9
+    before = channel.compensation_in(result.axis.plasma)
+    own = channel.compensation_in(result.plasma)
+    assert abs(before - own) > 100.0 * channel.tolerance
+    assert result.compensation == pytest.approx(own, abs=channel.tolerance)
+
+
+def test_a_compensation_that_still_moves_is_not_converged(monkeypatch) -> None:
+    shares = iter([1.0, 0.999, 1.0, 1.0])
+    monkeypatch.setattr(
+        NeutralizerChannel, "compensation_in", lambda self, plasma: next(shares)
+    )
+    result = NeutralizerChannel(
+        neutralizer(), beam_width=0.06, cell=0.01, num_particles=10
+    ).solve()
+    # the paths of a beam without losses settle in the second iteration
+    assert result.converged
+    assert result.iterations == 3
+
+
+def test_the_electrons_are_counted_against_the_beam_at_the_entrance() -> None:
+    given = neutralizer()
+    channel = NeutralizerChannel(given, beam_width=0.05, compensation="plasma")
+    density = 10.0 / constants.e / (SPEED * 0.05 * 1.7)  # 10 A over 50 mm x 1.7 m
+    cold = SimpleNamespace(electron_density=0.3 * density, electron_temperature=0.0)
+    assert channel.compensation_in(cold) == pytest.approx(0.3, rel=1e-6)
 
 
 def test_the_width_of_markers_is_that_of_the_sheet_alike() -> None:
