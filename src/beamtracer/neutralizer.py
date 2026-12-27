@@ -215,7 +215,7 @@ class TracedNeutralizer:
         r"the channel's section in $(x, y)$, planar per metre of the height $H$; grounded walls at $y = \pm w/2$; the beam enters as negative ions",
         r"without `incoming`: a centred uniform sheet of width $w_b$",
         r"`incoming` markers: moved on straight lines to $x = 0$; those with $|y| > w/2$ or $|z| > H/2$ there miss the channel; the others are the trajectories, spread over the height (their $z$ is dropped, $v_z$ kept), and the channel's ends in $z$ take no particles",
-        r"the sheet's rms divergence $\theta = \sigma_\perp / v_0$, hence $T_\perp = 2 E \theta^2$; the space charge reduced by the plasma's `compensation`, the same all along the channel; from the plasma it is that of `plasma_compensation`, with the width $w_b$ of markers that of the uniform sheet with their rms width $\sqrt{12}\, \sigma_y$, at least a cell and at most the channel's",
+        r"the sheet's rms divergence $\theta = \sigma_\perp / v_0$, hence $T_\perp = 2 E \theta^2$; the space charge reduced by the plasma's `compensation`, the same all along the channel; from the plasma it is that of `plasma_compensation`, with the width $w_b$ of markers that of the uniform sheet with their rms width $\sqrt{12}\, \sigma_y$, at most the channel's (a cell for markers at a single point)",
         r"the gas target at the plasma's gas target density, the plasma target at its electron density; the plasma model (globalplasma) takes the path fractions in place of fractions averaged along the axis",
         r"$\omega$ = `relaxation` (0.7); at most `max_iterations`, the last state returned with `converged=False` and no warning",
     ),
