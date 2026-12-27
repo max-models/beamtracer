@@ -927,11 +927,6 @@ class BeamOpticsConfig:
         self.adaptive_refinement = coerce(
             AdaptiveRefinementParams, self.adaptive_refinement
         )
-        if self.grid.graded and self.adaptive_refinement is not None:
-            raise ValueError(
-                "adaptive refinement needs a uniform grid: use refinement boxes with "
-                "x_spacing"
-            )
         self.charge_changing = coerce(ChargeChangingParams, self.charge_changing)
         self.fragmentation = coerce(FragmentationParams, self.fragmentation)
         if self.emission is not None:

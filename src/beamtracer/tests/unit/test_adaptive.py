@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from beamtracer import AdaptiveRefinementParams, BeamOptics
+from beamtracer import AdaptiveRefinementParams, BeamOptics, GridParams
 from beamtracer.solver import FaceCondition, IonOpticsMesh, IonOpticsPoisson
 from beamtracer.solver.adaptive import (
     AdaptiveRefinement,
@@ -14,7 +14,7 @@ from beamtracer.solver.adaptive import (
     sample,
 )
 from beamtracer.solver.mesh3d import IonOpticsMesh3D
-from beamtracer.solver.refinement import Refinement
+from beamtracer.solver.refinement import Refinement, patches_of
 from beamtracer.tests.unit.test_beam_optics import _extraction
 
 
@@ -136,3 +136,90 @@ def test_adaptive_boxes_bring_the_beam_close_to_that_of_a_fine_mesh() -> None:
         len(layout.patches) - 1,
     }
     assert abs(divergence(model) - reference) < 0.6 * abs(plain - reference)
+
+
+def _graded_mesh(**settings) -> IonOpticsMesh:
+    """40 cells along x, growing from 0.05 mm to 0.2 mm, by 20 cells of 0.1 mm."""
+    nodes = np.concatenate([[0.0], np.cumsum(np.linspace(0.5e-4, 2e-4, 40))])
+    return IonOpticsMesh((41, 21), (0.0, 0.0), 1e-4, x_nodes=nodes, **settings)
+
+
+def test_boxes_follow_a_graded_axis() -> None:
+    mesh = _graded_mesh()
+    x = mesh.x
+    # a jump inside the base cell 30, of 0.165 mm, nearer to its left node
+    edge = x[30] + 0.3 * (x[31] - x[30])
+    variation = field_variation(_step_field(edge), mesh, 0)
+    assert np.flatnonzero(variation.max(axis=1)).tolist() == [30]
+    settings = AdaptiveRefinement(buffer=2, min_size=1, max_level=2)
+    first, second = adapted_boxes(_step_field(edge), mesh, settings)
+    # two cells of the level more on either side of the tagged one
+    assert (first.lower[0], first.upper[0]) == (x[28], x[33])
+    # the second level counts in halves of the graded cells: the jump is in the left half
+    middle = 0.5 * (x[:-1] + x[1:])
+    assert second.lower[0] == pytest.approx(x[29], abs=1e-15)
+    assert second.upper[0] == pytest.approx(middle[31], abs=1e-15)
+    # the patches start and end where the boxes do, their nodes evenly in the base cells
+    patches = patches_of(mesh, [first, second])
+    for box, patch in zip((first, second), patches[1:], strict=True):
+        assert patch.mesh.x[0] == pytest.approx(box.lower[0], abs=1e-15)
+        assert patch.mesh.x[-1] == pytest.approx(box.upper[0], abs=1e-15)
+    np.testing.assert_allclose(
+        patches[2].mesh.x[:5], np.linspace(x[29], x[30], 5), rtol=0, atol=1e-15
+    )
+    assert adapted_boxes(lambda x, y: (0 * x, 0 * y), mesh, settings) == []
+
+
+def test_a_linear_potential_moves_exactly_between_graded_meshes() -> None:
+    faces = {"x_min": FaceCondition("dirichlet", 0.0)}
+    mesh = _graded_mesh(faces=faces)
+    x = mesh.x
+    old = [Refinement(1, (0.0, 0.0), (x[8], 4e-4))]
+    new = [
+        Refinement(1, (x[4], 2e-4), (x[40], 8e-4)),
+        Refinement(2, (x[6], 3e-4), (x[10], 6e-4)),
+    ]
+    before = IonOpticsPoisson(mesh, refinement=old)
+    after = IonOpticsPoisson(mesh, refinement=new)
+    weights = np.array([3.0, -2.0])
+    # the coordinates (x, r)
+    values = weights[0] * before.layout.x + weights[1] * before.layout.y
+    expected = weights[0] * after.layout.x + weights[1] * after.layout.y
+    points = np.stack([after.layout.x, after.layout.y])
+    moved = sample(before.layout, values, points)
+    np.testing.assert_allclose(moved, expected, rtol=0, atol=1e-12 * np.ptp(values))
+    # on the last node of a refined box and of the mesh
+    ends = np.array([[x[8], x[-1]], [2e-4, mesh.upper[1]]])
+    np.testing.assert_allclose(
+        sample(before.layout, values, ends), weights @ ends, rtol=1e-12
+    )
+
+
+def test_adaptive_boxes_improve_the_beam_of_a_graded_mesh() -> None:
+    """The extraction on a graded axis, against a uniform mesh of a quarter of its cells."""
+    coarse = _extraction(1.0).replace(iterations=60, tolerance=1e-5)
+    grid = coarse.grid
+    extent = {
+        "lower_bound": grid.lower_bound,
+        "upper_bound": grid.upper_bound,
+        "coordinates": grid.coordinates,
+    }
+    fine = coarse.replace(grid=GridParams(num_gridpoints=(321, 121), **extent))
+    graded = coarse.replace(
+        grid=GridParams(
+            num_gridpoints=(2, 31),
+            x_spacing=[(0.0, 1e-4), (4e-3, 1e-4), (6e-3, 2e-4)],
+            **extent,
+        )
+    )
+    adaptive = graded.replace(adaptive_refinement=AdaptiveRefinementParams())
+    reference, plain, refined = (
+        BeamOptics(config).run() for config in (fine, graded, adaptive)
+    )
+    assert refined.mesh.graded and refined.state.layout.refined
+
+    def divergence(model: BeamOptics) -> float:
+        return model.beam_moments(7.5e-3).rms_angle
+
+    exact = divergence(reference)
+    assert abs(divergence(refined) - exact) < 0.6 * abs(divergence(plain) - exact)

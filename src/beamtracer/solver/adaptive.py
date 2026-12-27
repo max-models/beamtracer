@@ -7,6 +7,9 @@ by ``buffer`` cells and covers them with boxes (patchwork's Berger--Rigoutsos cl
 that of the last iteration, on the finest patch at every point, so a level's tags come
 from the field that the level below resolves. `sample` moves a potential from one
 composite mesh to the next.
+
+On a graded beam axis the cells are those of the graded mesh. A cell is tagged by the change
+*across* it, so where the axis is coarse the same gradient tags a cell sooner.
 """
 
 from __future__ import annotations
@@ -57,21 +60,32 @@ class AdaptiveRefinement:
             raise ValueError(f"efficiency must be in (0, 1], got {self.efficiency}")
 
 
-def _grid(mesh: Any, level: int) -> tuple[list[np.ndarray], float]:
-    """The node coordinates of the whole mesh at the cells of ``level``, and their size."""
+def _graded(mesh: Any) -> bool:
+    """Whether the mesh's beam axis is graded (never in 3D)."""
+    return getattr(mesh, "graded", False)
+
+
+def _grid(mesh: Any, level: int) -> list[np.ndarray]:
+    """The node coordinates of the whole mesh at the cells of ``level``, one array per axis.
+
+    Along a graded beam axis the level's nodes lie evenly between the base nodes, as those
+    of a refined box do (`beamtracer.solver.refinement.patches_of`).
+    """
     h = mesh.h / 2**level
     axes = [
         mesh.origin[a] + h * np.arange((mesh.shape[a] - 1) * 2**level + 1)
         for a in range(len(mesh.shape))
     ]
-    return axes, h
+    if _graded(mesh):
+        axes[0] = mesh.position_x(np.arange(axes[0].size) / 2**level)
+    return axes
 
 
 def field_variation(
     field: Callable[..., tuple[np.ndarray, ...]], mesh: Any, level: int
 ) -> np.ndarray:
     """The change of the field strength across every cell of ``level`` (span over its corners)."""
-    axes, _ = _grid(mesh, level)
+    axes = _grid(mesh, level)
     points = np.meshgrid(*axes, indexing="ij")
     components = field(*(p.ravel() for p in points))
     strength = np.sqrt(sum(np.asarray(c) ** 2 for c in components)).reshape(
@@ -130,12 +144,12 @@ def _outer(masks: list[np.ndarray]) -> np.ndarray:
 
 def _inside(boxes: Sequence[Refinement], mesh: Any, level: int) -> np.ndarray:
     """The cells of ``level`` inside the boxes of ``level`` (all of them for level 0)."""
-    axes, h = _grid(mesh, level)
+    axes = _grid(mesh, level)
     shape = tuple(a.size - 1 for a in axes)
     if level == 0:
         return np.ones(shape, dtype=bool)
     inside = np.zeros(shape, dtype=bool)
-    centres = [a[:-1] + h / 2 for a in axes]
+    centres = [0.5 * (a[:-1] + a[1:]) for a in axes]
     for box in boxes:
         if box.level != level:
             continue
@@ -184,7 +198,7 @@ def _beam_cells(density: np.ndarray, level: int, width: int) -> np.ndarray:
 
 def _largest_strength(field: Callable[..., tuple[np.ndarray, ...]], mesh: Any) -> float:
     """The largest field strength at the base mesh's nodes."""
-    axes, _ = _grid(mesh, 0)
+    axes = _grid(mesh, 0)
     points = np.meshgrid(*axes, indexing="ij")
     components = field(*(p.ravel() for p in points))
     return float(np.sqrt(sum(np.asarray(c) ** 2 for c in components)).max())
@@ -229,7 +243,7 @@ def adapted_boxes(
         tags &= allowed
         if not tags.any():
             break
-        axes, h = _grid(mesh, parent)
+        axes = _grid(mesh, parent)
         for found in cluster(
             tags,
             efficiency=settings.efficiency,
@@ -254,6 +268,8 @@ def sample(layout: Any, values: np.ndarray, points: np.ndarray) -> np.ndarray:
         mesh = patch.mesh
         origin = np.asarray(mesh.origin, dtype=float)
         upper = origin + mesh.h * (np.asarray(mesh.shape) - 1)
+        if _graded(mesh):
+            upper[0] = mesh.x[-1]
         inside = np.all(
             (points >= origin[:, None] - 1e-12) & (points <= upper[:, None] + 1e-12),
             axis=0,
@@ -262,6 +278,8 @@ def sample(layout: Any, values: np.ndarray, points: np.ndarray) -> np.ndarray:
             continue
         on = values[patch.index]
         s = (points[:, inside] - origin[:, None]) / mesh.h
+        if _graded(mesh):
+            s[0] = mesh.index_x(points[0, inside])
         index = [
             np.clip(np.floor(s[a]).astype(np.int64), 0, mesh.shape[a] - 2)
             for a in range(s.shape[0])

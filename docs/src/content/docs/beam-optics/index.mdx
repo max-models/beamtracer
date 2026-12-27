@@ -222,7 +222,7 @@ and the nodes along `x` follow it with cells that change in size smoothly
 `x_through` puts nodes at given positions, the faces and tips of the electrodes, so that their
 surfaces fall on the mesh. The field solve (patchwork's `NodalPoisson` on a graded axis), the
 staggered field, the space charge and both tracers use the physical cell sizes; refinement
-boxes split the graded cells evenly.
+boxes, given or adaptive, split the graded cells evenly.
 
 ```python
 grid = GridParams(
@@ -237,7 +237,7 @@ grid = GridParams(
 it drift: the divergence of a uniform mesh with its finest cells, with half the nodes.
 [Graded beam axis](/beamtracer/example-scripts/graded-beam-axis/) compares it with uniform
 meshes on a planar extraction followed by a drift: the beam of a uniform 0.25 mm mesh with
-40 % of its nodes. 2D only, and not with adaptive refinement.
+40 % of its nodes. 2D only.
 [Mesh refinement](/beamtracer/examples/mesh-refinement/) refines a box over the meniscus and
 the aperture instead.
 

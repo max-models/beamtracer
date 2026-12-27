@@ -7,6 +7,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `adaptive_refinement` works on a graded beam axis (`GridParams(x_spacing=...)`): the boxes
+  follow the nodes of the graded axis.
 - `BeamOptics.electron_powers`: the power the electrons put on every electrode (3D).
   `BeamletLibrary` tabulates it over the state of an aperture (`electrode_power`), and
   `whole_grid` gives it per aperture and electrode.
