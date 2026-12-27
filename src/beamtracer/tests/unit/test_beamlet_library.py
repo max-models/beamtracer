@@ -138,6 +138,69 @@ def test_stored_as_one_dataset(tmp_path):
     )
 
 
+def with_power(state: dict[str, float]) -> tuple[Markers, dict[str, float]]:
+    """The beamlet, and electrons on two electrodes, linear in each state variable."""
+    current, ratio = state["current"], state.get("ratio", 0.0)
+    return beamlet(state), {"grid": 3.0 * current * (1.0 + ratio), "plate": 0.0}
+
+
+def test_the_electrons_power_is_interpolated_and_stored(tmp_path):
+    library = BeamletLibrary.build(
+        {"current": [1.0, 2.0, 4.0], "ratio": [0.0, 0.5]}, with_power
+    )
+    assert library.electrodes == ("grid", "plate")
+    assert library.electrode_power({"current": 2.0, "ratio": 0.5})["grid"] == 9.0
+    state = {"current": 2.5, "ratio": 0.2}
+    power = library.electrode_power(state)
+    assert power == pytest.approx({"grid": 3.0 * 2.5 * 1.2, "plate": 0.0}, rel=1e-14)
+    with pytest.raises(ValueError, match="outside the library"):
+        library.electrode_power({"current": 5.0, "ratio": 0.2})
+    path = tmp_path / "library.nc"
+    library.to_dataset().to_netcdf(path, engine="scipy")
+    with xr.open_dataset(path, engine="scipy") as stored:
+        dataset = stored.load()
+    again = BeamletLibrary.from_dataset(dataset)
+    assert again.electrodes == library.electrodes
+    assert again.electrode_power(state) == power
+    # a file of before this column, and one that lost it
+    lost = dataset.drop_vars("electrode_power")
+    old = lost.copy()
+    del old.attrs["electrodes"]
+    for incomplete in (old, lost):
+        with pytest.raises(
+            KeyError, match="'electrode_power'.*build the library again"
+        ):
+            BeamletLibrary.from_dataset(incomplete)
+
+
+def test_a_library_of_markers_alone_has_no_electrodes(tmp_path):
+    library = BeamletLibrary.build({"current": [1.0, 2.0]}, beamlet)
+    assert library.electrodes == () and library.electrode_power({"current": 1.5}) == {}
+    path = tmp_path / "library.nc"
+    library.to_dataset().to_netcdf(path, engine="scipy")
+    with xr.open_dataset(path, engine="scipy") as stored:
+        dataset = stored.load()
+    assert "electrode_power" not in dataset and dataset.attrs["electrodes"] == ""
+    assert BeamletLibrary.from_dataset(dataset).electrode_power({"current": 1.5}) == {}
+
+
+@pytest.mark.parametrize(
+    ("powers", "message"),
+    [
+        ([{"grid": 1.0}], "1 points for 2"),
+        ([{"grid": 1.0}, {"plate": 1.0}], "same electrodes"),
+        ([{"grid": 1.0}, {}], "same electrodes"),
+        ([{"grid": 1.0}, {"grid": -1.0}], ">= 0"),
+        ([{"grid": 1.0}, {"grid": np.nan}], "finite"),
+        ([{"grid": np.inf}, {"grid": 1.0}], "finite"),
+    ],
+)
+def test_wrong_electrode_powers_are_refused(powers, message):
+    beamlets = [beamlet({"current": c}) for c in (1.0, 2.0)]
+    with pytest.raises(ValueError, match=message):
+        BeamletLibrary({"current": [1.0, 2.0]}, beamlets, powers)
+
+
 def test_built_in_worker_processes():
     axes = {"current": [1.0, 2.0, 3.0]}
     serial = BeamletLibrary.build(axes, beamlet)

@@ -74,7 +74,23 @@ kicks = magnet_kicks(response, box_length, integrals)  # (y', z') of each apertu
 
 The [Steering](/beamtracer/examples/steering/) tutorial runs it, and shows where the
 integral is not enough: where the field changes sign across a lens. The power of the
-co-extracted electrons on a grid is `BeamOptics.electrode_power("grid", "e")`.
+co-extracted electrons on a grid is `BeamOptics.electrode_power("grid", "e")`, and
+`BeamOptics.electron_powers()` gives it for every electrode.
+
+For a whole grid of apertures, the library tabulates that power with the beamlets, and
+`whole_grid` gives it for every aperture and electrode:
+
+```python
+def beamlet(state):
+    model = BeamOptics(config_of(state))
+    model.run()
+    markers = beamlet_markers_3d(model.plane(exit_x), mass=ion_mass, state="-", species=0)
+    return markers, model.electron_powers()  # with mirror=("y", "z") for a quarter aperture
+
+library = BeamletLibrary.build(axes, beamlet)
+beam = whole_grid(layout, source, library, area)
+beam.data["electrode_power"].sum("aperture")  # W on each electrode, from all apertures
+```
 
 <MethodCard name="beamtracer.magnets.magnet_kicks" headingLevel={3} />
 

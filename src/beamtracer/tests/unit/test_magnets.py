@@ -19,6 +19,8 @@ from beamtracer import (
     ObjectParams,
     UniformField,
 )
+from beamtracer.apertures import BeamletLibrary
+from beamtracer.beamline import gaussian_beam
 from beamtracer.config import BeamSpecies3D
 from beamtracer.magnets import field_integrals, magnet_field_map, magnet_kicks
 from beamtracer.steering import plane_centroid, steering_response
@@ -366,6 +368,76 @@ def test_the_power_of_each_species():
     assert model.electrode_power("grid") == pytest.approx(electrons + ions, rel=1e-12)
 
 
+def test_the_electrons_power_on_every_electrode():
+    """All beams that are electrons, whatever their names; no ions; zero where none hit."""
+    ion = replace(_species(-1.0), name="H-", mass=1.00837)
+    twin = replace(_species(-1.0), name="e")  # a second electron beam of the same name
+    missed = replace(
+        _plate().objects["grid"], midpoint=(7.5e-3, 1.7e-3, 0.0),
+        side_lengths=(1e-3, 0.4e-3, 1e-3),
+    )  # fmt: skip
+    plate = _plate()
+    objects = {
+        "behind": missed,
+        "grid": replace(plate.objects["grid"], midpoint=(8.5e-3, 0.0, 0.0)),
+    }
+    model = BeamOptics(
+        replace(plate, objects=objects, beams=[_species(-1.0), twin, ion])
+    )
+    model.run()
+    powers = model.electron_powers()
+    assert list(powers) == ["behind", "grid"] and powers["behind"] == 0.0
+    one = 1e-6 * np.pi * 0.3e-3**2 * 1500.0
+    assert powers["grid"] == pytest.approx(2.0 * one, rel=0.03)
+    # a run without electrons
+    ions = BeamOptics(replace(plate, beams=[ion]))
+    ions.run()
+    assert ions.electrode_power("grid") > 0.0
+    assert ions.electron_powers() == {"grid": 0.0}
+
+
+def test_the_electrons_power_of_a_quarter_aperture_is_mirrored():
+    plate = _plate()
+    quarter = BeamOptics(
+        replace(
+            _channel(-1.0, symmetry=("y_min", "z_min")),
+            objects=plate.objects, bcs_field=plate.bcs_field,
+        )
+    )  # fmt: skip
+    quarter.run()
+    part = quarter.electrode_power("grid", "e")
+    assert quarter.electron_powers(("y", "z"))["grid"] == 4.0 * part > 0.0
+    assert quarter.electron_powers(("y",))["grid"] == 2.0 * part
+    assert quarter.electron_powers()["grid"] == part
+    with pytest.raises(ValueError, match="mirror planes"):
+        quarter.electron_powers(("x",))
+
+
+def test_the_librarys_electron_power_between_runs():
+    """Within 5 % of a run at a state between those of the library."""
+
+    def beamlet(state):
+        beam = replace(_species(-1.0), current_density=state["current_density"])
+        model = BeamOptics(replace(_plate(voltage=state["voltage"]), beams=[beam]))
+        model.run()
+        markers = gaussian_beam(
+            10, power=1.0, speed=1e7, width=1e-3, divergence=1e-3, state="-", seed=1
+        )
+        return markers, model.electron_powers()
+
+    library = BeamletLibrary.build(
+        {"current_density": [1e-6, 3e-6], "voltage": [300.0, 900.0]}, beamlet
+    )
+    state = {"current_density": 1.7e-6, "voltage": 550.0}
+    _, run = beamlet(state)
+    assert library.electrode_power(state)["grid"] == pytest.approx(
+        run["grid"], rel=0.05
+    )
+    # the two states differ by far more than that
+    nearest = library.electrode_power({"current_density": 1e-6, "voltage": 300.0})
+    assert abs(nearest["grid"] / run["grid"] - 1.0) > 0.3
+
+
 def test_electrode_power_of_what_is_not_there():
     model = BeamOptics(_plate())
     model.run()
@@ -394,3 +466,5 @@ def test_electrode_power_of_what_is_not_there():
     )
     with pytest.raises(ValueError, match="3D grid"):
         flat.electrode_power("grid")
+    with pytest.raises(ValueError, match="3D grid"):
+        flat.electron_powers()
