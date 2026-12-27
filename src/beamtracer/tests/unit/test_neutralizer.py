@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import dataclasses
 import warnings
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from scipy import constants
+from scipy.linalg import solve_banded
 
 from beamtracer.beamline import ApertureGrid, Markers, beamlet_markers
 from beamtracer.config import BeamOpticsConfig, BeamSpecies
@@ -16,14 +18,14 @@ from beamtracer.sections import FieldBCs, FieldBoundaryCondition, GridParams
 
 globalplasma = pytest.importorskip("globalplasma.neutralizer")
 
-from beamtracer.neutralizer import NeutralizerChannel  # noqa: E402
+from beamtracer.neutralizer import NeutralizerChannel, plasma_compensation  # noqa: E402
 
 
 def neutralizer(**overrides):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)
         return globalplasma.illustrative_deuterium_neutralizer(
-            gas_inflow=6.0e21, **overrides
+            **{"gas_inflow": 6.0e21, **overrides}
         )
 
 
@@ -359,3 +361,222 @@ def test_the_beam_is_given_once() -> None:
         NeutralizerChannel(neutralizer(), beam_width=0.06, incoming=sheet())
     with pytest.raises(ValueError, match="own divergence"):
         NeutralizerChannel(neutralizer(), incoming=sheet(), divergence="1 mrad")
+
+
+def _density(debye: float, temperature: float = 1.0) -> float:
+    """The electron density (m^-3) with the Debye length ``debye`` (m)."""
+    return constants.epsilon_0 * temperature / (constants.e * debye**2)
+
+
+def _slab(half_beam: float, half_channel: float, debye: float) -> float:
+    """The compensated share of a slab beam's charge, by finite volumes on half of it."""
+    size = min(debye, half_beam) / 60.0
+    inside = int(np.ceil(half_beam / size))
+    size = half_beam / inside  # the beam ends on a face
+    outside = round((half_channel - half_beam) / size)
+    num = inside + outside
+    bands = np.zeros((3, num))
+    bands[0, 1:] = bands[2, :-1] = -1.0
+    bands[1] = 2.0 + (size / debye) ** 2
+    bands[1, 0] -= 1.0  # the symmetry plane
+    bands[1, -1] += 1.0  # the wall, half a cell away
+    charge = np.where(np.arange(num) < inside, size**2, 0.0)  # rho / eps_0 = 1
+    potential = solve_banded((1, 1), bands, charge)
+    return float(potential[:inside].sum() * size / debye**2 / half_beam)
+
+
+@pytest.mark.parametrize("debye", [0.01, 0.1, 1.0, 10.0, 100.0])
+@pytest.mark.parametrize("filling", [0.2, 0.6, 1.0])
+def test_the_compensation_solves_the_slabs_equation(debye, filling) -> None:
+    half = 0.02
+    share = plasma_compensation(
+        2.0 * half,
+        2.0 * half / filling,
+        electron_density=_density(debye * half),
+        electron_temperature=1.0,
+    )
+    exact = _slab(half, half / filling, debye * half)
+    assert share == pytest.approx(exact, abs=1e-4)
+    # also where the plasma hardly screens
+    assert share == pytest.approx(exact, rel=1e-2)
+
+
+def test_the_limits_of_the_compensation() -> None:
+    def share(density, temperature=1.0, beam=0.0, width=0.04):
+        return plasma_compensation(
+            width,
+            0.1,
+            electron_density=density,
+            electron_temperature=temperature,
+            beam_density=beam,
+        )
+
+    # a dense plasma: the boundary layer at the beam's edge is left
+    thin = 0.02 / 1e5
+    assert 1.0 - share(_density(thin)) == pytest.approx(0.5e-5, rel=1e-6)
+    assert share(0.0) == 0.0
+    assert share(1e15, temperature=0.0) == 1.0
+    # a negative beam expels the electrons there are, not more
+    assert share(1e15, temperature=0.0, beam=4e15) == 0.25
+    assert share(_density(thin), beam=2.0 * _density(thin)) == 0.5
+    assert share(_density(thin), beam=1.0) == share(_density(thin))
+    # the walls carry a part of the charge of a beam that fills the channel
+    assert 0.0 < share(_density(0.02), width=0.1) < 1.0
+    fills = plasma_compensation(
+        0.04, 0.04, electron_density=_density(0.02), electron_temperature=1.0
+    )
+    assert 0.0 < fills < share(_density(0.02))
+    # units
+    assert plasma_compensation(
+        "4 cm", "10 cm", electron_density="1e9 cm-3", electron_temperature="1 eV"
+    ) == pytest.approx(share(1e15), rel=1e-12)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"electron_density": np.nan},
+        {"electron_density": -1.0},
+        {"electron_temperature": np.nan},
+        {"electron_temperature": -1.0},
+        {"beam_density": np.nan},
+        {"beam_density": -1.0},
+        {"beam_width": 0.2},
+        {"beam_width": 0.0},
+        {"beam_width": np.nan},
+    ],
+)
+def test_impossible_plasmas_and_beams_are_refused(change) -> None:
+    given = {
+        "beam_width": 0.04,
+        "channel_width": 0.1,
+        "electron_density": 1e15,
+        "electron_temperature": 1.0,
+        "beam_density": 1e14,
+    }
+    with pytest.raises(ValueError, match=next(iter(change)).split("_")[0]):
+        plasma_compensation(**{**given, **change})
+
+
+def test_the_compensation_follows_from_the_channels_own_plasma() -> None:
+    """A thin gas, whose plasma compensates the beam in part."""
+    settings = {"beam_width": 0.06, "cell": 0.01, "num_particles": 20}
+    thin = neutralizer(cusp=None, gas_inflow=3e20)
+    channel = NeutralizerChannel(thin, compensation="plasma", **settings)
+    result = channel.solve()
+    assert result.converged
+    speed = np.sqrt(2.0 * thin.beam.energy * constants.e / thin.beam.mass)
+    own = plasma_compensation(
+        0.06,
+        0.1,
+        electron_density=result.plasma.electron_density,
+        electron_temperature=result.plasma.electron_temperature,
+        beam_density=thin.beam.particle_rate / (speed * 0.06 * thin.height),
+    )
+    assert 0.8 < own < 0.99
+    assert result.compensation == pytest.approx(own, abs=channel.tolerance)
+    region = result.model.config.compensation[0]
+    assert region.fraction == result.compensation
+    # the space charge left widens the beam
+    assert result.neutral_divergence > 1e-4
+    # the same as with that number given
+    fixed = NeutralizerChannel(thin, compensation=result.compensation, **settings)
+    assert fixed.solve().neutral_divergence == pytest.approx(
+        result.neutral_divergence, rel=1e-3
+    )
+
+
+def test_the_compensation_is_iterated_with_the_plasma() -> None:
+    """So little plasma that a part of the beam is lost, and the plasma with it."""
+    thin = neutralizer(cusp=None, gas_inflow=2e19)
+    channel = NeutralizerChannel(
+        thin, beam_width=0.08, compensation="plasma", cell=0.01, num_particles=10
+    )
+    result = channel.solve()
+    assert result.converged
+    assert result.transmission < 0.9
+    before = channel.compensation_in(result.axis.plasma)
+    own = channel.compensation_in(result.plasma)
+    assert abs(before - own) > 100.0 * channel.tolerance
+    assert result.compensation == pytest.approx(own, abs=channel.tolerance)
+
+
+def test_a_compensation_that_still_moves_is_not_converged(monkeypatch) -> None:
+    shares = iter([1.0, 0.999, 1.0, 1.0])
+    monkeypatch.setattr(
+        NeutralizerChannel, "compensation_in", lambda self, plasma: next(shares)
+    )
+    result = NeutralizerChannel(
+        neutralizer(), beam_width=0.06, cell=0.01, num_particles=10
+    ).solve()
+    # the paths of a beam without losses settle in the second iteration
+    assert result.converged
+    assert result.iterations == 3
+
+
+def test_the_electrons_are_counted_against_the_beam_at_the_entrance() -> None:
+    given = neutralizer()
+    channel = NeutralizerChannel(given, beam_width=0.05, compensation="plasma")
+    density = 10.0 / constants.e / (SPEED * 0.05 * 1.7)  # 10 A over 50 mm x 1.7 m
+    cold = SimpleNamespace(electron_density=0.3 * density, electron_temperature=0.0)
+    assert channel.compensation_in(cold) == pytest.approx(0.3, rel=1e-6)
+
+
+def test_the_width_of_markers_is_that_of_the_sheet_alike() -> None:
+    given = neutralizer()
+    even = NeutralizerChannel(given, incoming=sheet(2000))
+    assert even.width_at_entrance == pytest.approx(0.06, rel=1e-6)
+    # weighted with the particles, not the power
+    beam = markers([-0.01, 0.01], power=[1e5, 1e5])
+    beam.velocity[:, 1] *= 0.5  # four times the particles
+    width = NeutralizerChannel(given, incoming=beam).width_at_entrance
+    assert width == pytest.approx(np.sqrt(12.0 * 0.2 * 0.8) * 0.02, rel=1e-12)
+    # two columns at the walls, and a single marker
+    wide = NeutralizerChannel(given, incoming=markers([-0.05, 0.05]))
+    assert wide.width_at_entrance == given.width
+    pencil = NeutralizerChannel(given, incoming=markers([0.01]))
+    assert pencil.width_at_entrance == pencil.cell
+    point = NeutralizerChannel(given, incoming=markers(np.full(7, 0.013)))
+    assert point.width_at_entrance == point.cell
+    # a beam narrower than a cell keeps its width on every mesh
+    for cell in (0.001, 0.005, 0.01):
+        narrow = NeutralizerChannel(given, incoming=sheet(2000, 0.002), cell=cell)
+        assert narrow.width_at_entrance == pytest.approx(0.002, rel=1e-6)
+
+
+def test_the_plasma_compensates_markers_like_the_sheet() -> None:
+    """The markers' width, current and energy count, not those of the neutralizer's beam."""
+    thin = neutralizer(cusp=None, gas_inflow=3.0e20)
+    settings = {"cell": 0.01, "max_iterations": 20}
+    alike = NeutralizerChannel(
+        thin, beam_width=0.06, compensation="plasma", num_particles=40, **settings
+    ).solve()
+    # sparse electrons: the share is their density over the beam's
+    sparse = SimpleNamespace(electron_density=1e12, electron_temperature=0.0)
+    thin.beam = dataclasses.replace(thin.beam, energy=2e4, current=1.0)
+    channel = NeutralizerChannel(
+        thin, incoming=sheet(), compensation="plasma", **settings
+    )
+    result = channel.solve()
+    assert result.converged and alike.converged
+    assert 0.5 < result.compensation < 0.99
+    # 40 markers: their rms width is that of the sheet to 1 / 40^2
+    assert result.compensation == pytest.approx(alike.compensation, rel=1e-3)
+    assert result.neutral_fraction == pytest.approx(alike.neutral_fraction, rel=1e-4)
+    rate = 1e7 / (0.5 * thin.beam.mass * SPEED**2)
+    beam_density = rate / (SPEED * channel.width_at_entrance * thin.height)
+    assert channel.compensation_in(sparse) == pytest.approx(
+        1e12 / beam_density, rel=1e-6
+    )
+
+
+def test_the_compensation_setting_is_checked() -> None:
+    given = neutralizer()
+    for value in ("debye", np.nan, 1.5, -0.1):
+        with pytest.raises(ValueError, match="compensation"):
+            NeutralizerChannel(given, beam_width=0.06, compensation=value)
+    channel = NeutralizerChannel(given, beam_width=0.06, compensation="plasma")
+    with pytest.raises(ValueError, match="give the compensation"):
+        channel.beam_config(1e19, 1e17)
+    config = channel.beam_config(1e19, 1e17, 0.5)
+    assert config.compensation[0].fraction == 0.5
