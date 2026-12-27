@@ -95,6 +95,23 @@ two are iterated to a fixed point. It gives what the global model alone cannot: 
 transmission of every charge state, the beam lost on the walls, the divergence of the
 neutrals. `NeutralizerChannel(..., mode="analog")` traces it with one state per trajectory.
 
+The beam is a uniform sheet (`beam_width`, `divergence`), or the one that leaves an
+accelerator: the markers of a [grid of beamlets](/beamtracer/beamline/), as negative ions.
+
+```python
+from beamtracer.beamline import ApertureGrid, beamlet_markers
+from beamtracer.neutralizer import NeutralizerChannel
+
+beamlet = beamlet_markers(accelerator.plane(0.4), mass=mass, cylindrical=True, copies=4)
+markers = ApertureGrid.regular(16, 4, ("20 mm", "20 mm")).markers(beamlet)
+markers.position[0] -= 1.0  # the entrance is at x = 0, here 0.6 m behind the plane
+result = NeutralizerChannel(neutralizer, incoming=markers).solve()
+result.missed, result.neutral_fraction
+```
+
+The markers fly to the entrance on straight lines, and those beside the opening are counted
+in `missed`. The global model gets the particle rate and the mean energy of the others, so
+only the mass of `neutralizer.beam` counts.
 
 The example [Neutralizer](/beamtracer/examples/neutralizer/) traces a 1 MeV D⁻ beam through
 one channel of a gas neutralizer, as in ITER's injectors; so does
@@ -109,6 +126,8 @@ The beam that leaves the neutralizer goes on into the [beamline](/beamtracer/bea
 - The targets are prescribed, not transported: a uniform density or a profile along $x$.
 - In the fractions mode the force is that of the mean charge; where the field separates the
   states, use the analog mode.
+- The neutralizer is traced in the plane across its width: the beam counts as spread evenly
+  over the height, and loses nothing to the channel's ends in $z$.
 - The neutralizer's fixed point has no convergence safeguard: unconverged, it returns its last
   iterate, flagged but without a warning.
 

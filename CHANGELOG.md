@@ -7,6 +7,9 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `NeutralizerChannel(neutralizer, incoming=markers)` takes the beam that leaves an accelerator
+  (the `Markers` of an `ApertureGrid`) instead of a uniform sheet; markers beside the opening
+  are counted in `TracedNeutralizer.missed`.
 - `beamtracer.spectroscopy`: `beam_spectra` gives the Doppler-shifted light of a beam (beam
   emission spectroscopy) in the view of each `LineOfSight`, from the markers, the gas density
   and an excitation cross section; `line_spectrum` does so for sources given as plain arrays, and
