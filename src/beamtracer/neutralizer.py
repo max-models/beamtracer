@@ -112,7 +112,8 @@ class TracedNeutralizer:
         exit_fractions: Particles reaching the exit in each state, per entering particle.
         transmission: Share of the entering particles reaching the exit.
         path_fractions: ``sum_k N_k int F_s ds / (N L)``, the fractions the plasma sees.
-        neutral_divergence: rms angle (rad) of the neutrals at the exit.
+        neutral_divergence: rms angle (rad) of the neutrals at the exit, NaN if none
+            gets there.
         plasma: The plasma's steady state.
         model: The last `beamtracer.model.BeamOptics` run.
         axis: The global model alone (the beam as a line integral along the axis).
@@ -288,7 +289,7 @@ class NeutralizerChannel:
     @property
     def exit_plane(self) -> float:
         """The plane (m) where the exit is measured, half a cell before the end."""
-        return self.neutralizer.length - 0.5 * self.cell
+        return self.channel.length - 0.5 * self.cell
 
     def beam_config(
         self, gas_density: float, plasma_density: float
@@ -341,7 +342,7 @@ class NeutralizerChannel:
             "charge_changing": ChargeChangingParams(
                 cross_sections,
                 densities,
-                ionization={"gas": dict(n.data.gas_ionization)},
+                ionization={"gas": dict(data.gas_ionization)},
                 mode=self.mode,
                 splitting=self.splitting,
                 seed=self.seed,
