@@ -113,6 +113,7 @@ export default defineDocs({
 				{ label: 'Overview', slug: 'charge-changes' },
 				{ label: 'Stripping in the accelerator', slug: 'examples/accelerator-stripping' },
 				{ label: 'Neutralizer', slug: 'examples/neutralizer' },
+				{ label: 'Neutralizer bank', slug: 'example-scripts/neutralizer-bank' },
 				{
 					label: 'Equations',
 					collapsed: true,

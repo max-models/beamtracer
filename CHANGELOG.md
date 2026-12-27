@@ -7,6 +7,9 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `NeutralizerBank` traces the beam of a whole grid through several neutralizer channels side by
+  side, each with its own plasma; `TracedBank` has the result of each channel, the fractions of
+  the whole beam and what misses the openings.
 - `NeutralizerChannel(compensation="plasma")` takes the compensation of the beam's space charge
   from the Debye length of the channel's own plasma (`plasma_compensation`);
   `TracedNeutralizer.compensation` gives it.
