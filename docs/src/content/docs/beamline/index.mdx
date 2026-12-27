@@ -116,6 +116,37 @@ fluctuations and the arrival at a plane.
 
 <MethodCard name="beamtracer.particles.TimedParticles" headingLevel={3} />
 
+## Beam emission spectra
+
+The atoms of the beam that the residual gas excites radiate a line, shifted by their motion.
+Beam emission spectroscopy measures the beam's direction and divergence from it.
+`beamtracer.spectroscopy.beam_spectra` gives the spectrum behind each line of sight:
+
+```python
+from beamtracer.spectroscopy import BALMER_ALPHA, LineOfSight, beam_spectra, peak_moments
+
+spectra = beam_spectra(
+    markers,
+    [LineOfSight(lens=(2.0, 1.7, 0.0), direction=(-0.5, -0.85, 0.0), radius="2 cm")],
+    mass=mass,
+    density=1e18,  # or an AxialProfile along the beam
+    cross_section=excitation,  # m^2, a number or a function of the energy in eV
+    wavelengths=np.linspace(630e-9, 660e-9, 601),
+    rest=BALMER_ALPHA["H"],
+    width="0.1 nm",  # the instrument's full width at half maximum
+    end=5.0,  # the calorimeter
+)
+peak_moments(spectra, upper="650 nm")  # centre and rms width of the shifted peak
+```
+
+The [beam emission spectra](/beamtracer/example-scripts/bes-spectra/) script takes the
+divergence of a beamlet back out of its peaks. The excitation cross sections are yours to
+give; the beam is not attenuated on the way, and the atoms radiate where they are excited.
+
+<MethodCard name="beamtracer.spectroscopy.line_spectrum" headingLevel={3} />
+
+<MethodCard name="beamtracer.spectroscopy.beam_spectra" headingLevel={3} />
+
 The equations of every piece are on the [beamline equations](/beamtracer/numerics/beamline/)
 page.
 

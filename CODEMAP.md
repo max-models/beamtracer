@@ -26,6 +26,7 @@ src/beamtracer/
   magnets.py           the grids' magnets: field map, its integrals along the beamlets, the rows' kicks
   neighbours.py        neighbour_kernel, NeighbourKernel, aperture_plate: the push of neighbouring beamlets
   assembly.py          whole_grid, GridBeam: the beam of a whole grid from the models of one aperture
+  spectroscopy.py      Doppler spectra of the beam's light: LineOfSight, beam_spectra, line_spectrum
   neutralizer.py       NeutralizerChannel: BeamOptics coupled to globalplasma's neutralizer global model
   electrospray.py      emitter tips: exact hyperboloid field, apex emission, emitter diagnostics
   _profiling.py        the scope-profiler tag "beamtracer"
@@ -205,6 +206,7 @@ designs from the `Record` and the others serially or in a `WorkerPool`.
 - Negative-ion extraction -> `config.py: NegativeExtractionPlasma`, `solver/poisson.py:
   BoltzmannIons`, `optimization/beamlet.py`, `examples/negative_ion_extraction_optics.py`.
 - Neutralizer coupling -> `neutralizer.py: NeutralizerChannel.solve`, `path_fractions`.
+- Beam emission spectra -> `spectroscopy.py: beam_spectra`, `line_spectrum`, `peak_moments`.
 - Duct reionization, residual-ion dump, calorimeter -> `beamline.py: Duct.trace`,
   `FieldRegion.trace`, `Calorimeter.measure`, `fit_footprint`.
 - Electrospray emitters -> `electrospray.py`, `optimization/emitter.py`.
