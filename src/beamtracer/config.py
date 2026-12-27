@@ -466,7 +466,8 @@ class AdaptiveRefinementParams:
     changes by more than ``threshold`` times its largest value are tagged, grown by
     ``buffer`` cells and covered with boxes (at least ``efficiency`` full of tagged cells,
     at least ``min_size`` cells long), up to ``max_level`` levels; the field is then solved
-    and the beam traced on the new boxes (`beamtracer.solver.adaptive`).
+    and the beam traced on the new boxes (`beamtracer.solver.adaptive`). On a graded axis
+    the change is taken across each cell, so wide cells are tagged at a weaker gradient.
     """
 
     max_level: int = 1

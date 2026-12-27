@@ -195,6 +195,42 @@ def test_a_linear_potential_moves_exactly_between_graded_meshes() -> None:
     )
 
 
+def test_a_graded_box_gives_its_own_values_up_to_its_last_node() -> None:
+    """Values that no other patch and no extrapolation gives: random ones."""
+    mesh = _graded_mesh(faces={"x_min": FaceCondition("dirichlet", 0.0)})
+    x = mesh.x
+    layout = IonOpticsPoisson(
+        mesh, refinement=[Refinement(1, (0.0, 0.0), (x[8], 4e-4))]
+    ).layout
+    values = np.random.default_rng(1).random(layout.size)
+    base, box = layout.patches
+    # at every node of the box, the last ones included
+    nodes = np.meshgrid(box.mesh.x, box.mesh.h * np.arange(box.mesh.shape[1]))
+    own = values[box.index].T
+    np.testing.assert_allclose(
+        sample(layout, values, np.stack([n.ravel() for n in nodes])),
+        own.ravel(),
+        rtol=1e-12,
+    )
+    # just past the box: between the base mesh's nodes 8 and 9
+    past = np.array([[x[8] + 1e-3 * (x[9] - x[8])], [2 * mesh.h]])
+    left, right = values[base.index][8:10, 2]
+    expected = left + 1e-3 * (right - left)
+    np.testing.assert_allclose(sample(layout, values, past), expected, rtol=1e-9)
+
+
+def test_the_second_level_follows_cells_narrower_than_half_the_spacing() -> None:
+    x = np.concatenate([np.linspace(0.0, 4e-4, 21), 4e-4 + 1e-4 * np.arange(1, 11)])
+    mesh = IonOpticsMesh((x.size, 11), (0.0, 0.0), 1e-4, x_nodes=x)
+    edge = x[10] + 0.8 * (x[11] - x[10])
+    settings = AdaptiveRefinement(buffer=1, min_size=1, max_level=2)
+    first, second = adapted_boxes(_step_field(edge), mesh, settings)
+    assert (first.lower[0], first.upper[0]) == (x[9], x[12])
+    # half a cell on either side of the right half of cell 10
+    assert second.lower[0] == pytest.approx(x[10], abs=1e-15)
+    assert second.upper[0] == pytest.approx(0.5 * (x[11] + x[12]), abs=1e-15)
+
+
 def test_adaptive_boxes_improve_the_beam_of_a_graded_mesh() -> None:
     """The extraction on a graded axis, against a uniform mesh of a quarter of its cells."""
     coarse = _extraction(1.0).replace(iterations=60, tolerance=1e-5)
