@@ -208,7 +208,7 @@ class TracedNeutralizer:
         "path_fractions": r"f_s = \frac{\sum_k N_k \int F_{s,k}\, ds}{\dot N L}, \qquad \dot N = \frac{I}{e H}",
         "relaxation": r"f \leftarrow (1 - \omega)\, f + \omega\, f_\mathrm{traced}, \qquad f \leftarrow f_\mathrm{traced} \text{ in the first iteration}",
         "convergence": r"\max_s |f_{\mathrm{traced}, s} - f_s| < \text{tolerance} \quad \text{and the plasma converged}",
-        "compensation": r"\text{`compensation=\"plasma\"`: } f_c = f_c(w_b, w, n_e, T_e, n_b), \quad n_b = \frac{\dot N}{v_0 w_b H}, \quad |\Delta f_c| < \text{tolerance too}",
+        "compensation": r"\texttt{compensation='plasma'}: \quad f_c = f_c(w_b, w, n_e, T_e, n_b), \quad n_b = \frac{\dot N}{v_0 w_b H}, \quad |\Delta f_c| < \text{tolerance too}",
         "exit": r"F_s^\mathrm{exit} = \frac{I_s(x_\mathrm{exit})}{e \dot N}",
     },
     assumptions=(
@@ -246,7 +246,7 @@ class NeutralizerChannel:
             ``"plasma"``: the share that follows from the plasma's density and
             temperature (`plasma_compensation`).
         relaxation: Under-relaxation of the path fractions between iterations.
-        tolerance: Convergence (largest change of a path fraction).
+        tolerance: Convergence (largest change of a path fraction and of the compensation).
         max_iterations: Fixed-point iterations at most.
         step_fraction: Step of the tracer, a share of its estimate.
         mode: ``"fractions"`` (every trajectory carries the fractions of its
@@ -364,8 +364,8 @@ class NeutralizerChannel:
         """The width (m) of the beam that enters.
 
         That of ``incoming`` markers is the width of the uniform sheet with their rms
-        width, at least a cell (the mesh spreads the charge over it) and at most the
-        channel's width.
+        width, at most the channel's width. Markers at a single point have none: they
+        count as a cell wide, over which the mesh spreads their charge.
         """
         if self.entering is None:
             assert self.beam_width is not None
@@ -373,7 +373,10 @@ class NeutralizerChannel:
         rates = _particle_rates(self.entering, self.channel.beam.mass)
         y = self.entering.position[1]
         variance = np.average((y - np.average(y, weights=rates)) ** 2, weights=rates)
-        return float(np.clip(np.sqrt(12.0 * variance), self.cell, self.channel.width))
+        width = float(np.sqrt(12.0 * variance))
+        if width < 1e-9 * self.channel.width:  # a point, up to round-off
+            return self.cell
+        return min(width, self.channel.width)
 
     def compensation_in(self, plasma: GlobalState) -> float:
         """The compensated share of the beam's space charge in the given plasma."""

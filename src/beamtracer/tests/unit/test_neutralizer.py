@@ -536,6 +536,38 @@ def test_the_width_of_markers_is_that_of_the_sheet_alike() -> None:
     assert wide.width_at_entrance == given.width
     pencil = NeutralizerChannel(given, incoming=markers([0.01]))
     assert pencil.width_at_entrance == pencil.cell
+    point = NeutralizerChannel(given, incoming=markers(np.full(7, 0.013)))
+    assert point.width_at_entrance == point.cell
+    # a beam narrower than a cell keeps its width on every mesh
+    for cell in (0.001, 0.005, 0.01):
+        narrow = NeutralizerChannel(given, incoming=sheet(2000, 0.002), cell=cell)
+        assert narrow.width_at_entrance == pytest.approx(0.002, rel=1e-6)
+
+
+def test_the_plasma_compensates_markers_like_the_sheet() -> None:
+    """The markers' width, current and energy count, not those of the neutralizer's beam."""
+    thin = neutralizer(cusp=None, gas_inflow=3.0e20)
+    settings = {"cell": 0.01, "max_iterations": 20}
+    alike = NeutralizerChannel(
+        thin, beam_width=0.06, compensation="plasma", num_particles=40, **settings
+    ).solve()
+    # sparse electrons: the share is their density over the beam's
+    sparse = SimpleNamespace(electron_density=1e12, electron_temperature=0.0)
+    thin.beam = dataclasses.replace(thin.beam, energy=2e4, current=1.0)
+    channel = NeutralizerChannel(
+        thin, incoming=sheet(), compensation="plasma", **settings
+    )
+    result = channel.solve()
+    assert result.converged and alike.converged
+    assert 0.5 < result.compensation < 0.99
+    # 40 markers: their rms width is that of the sheet to 1 / 40^2
+    assert result.compensation == pytest.approx(alike.compensation, rel=1e-3)
+    assert result.neutral_fraction == pytest.approx(alike.neutral_fraction, rel=1e-4)
+    rate = 1e7 / (0.5 * thin.beam.mass * SPEED**2)
+    beam_density = rate / (SPEED * channel.width_at_entrance * thin.height)
+    assert channel.compensation_in(sparse) == pytest.approx(
+        1e12 / beam_density, rel=1e-6
+    )
 
 
 def test_the_compensation_setting_is_checked() -> None:
