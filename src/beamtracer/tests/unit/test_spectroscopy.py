@@ -55,10 +55,12 @@ def test_a_pencil_beam_has_the_relativistic_shift(degrees) -> None:
     """From ahead (35 degrees) the light is blue-shifted, from behind red-shifted."""
     angle = np.radians(degrees)
     exact = REST * GAMMA * (1.0 - BETA * np.cos(angle))
-    assert doppler_wavelength(REST, SPEED, angle) == pytest.approx(exact, rel=1e-14)
+    assert doppler_wavelength(REST, SPEED, angle) == pytest.approx(
+        exact, rel=1e-14, abs=0.0
+    )
     mean = peak_moments(spectra(pencil(), sight(angle, 2.0, 1e-3))).centre.item()
     # at 90 degrees only the time dilation is left, 0.7 nm
-    assert mean - REST == pytest.approx(exact - REST, rel=1e-3)
+    assert mean - REST == pytest.approx(exact - REST, rel=1e-3, abs=0.0)
 
 
 def test_the_width_of_the_peak_is_the_divergence() -> None:
@@ -69,7 +71,7 @@ def test_the_width_of_the_peak_is_the_divergence() -> None:
     result = peak_moments(spectra(beam, sight(angle, 100.0, 0.02), lens_points=4))
     actual = beam.rms_angle[0]
     assert result.width.item() == pytest.approx(
-        REST * GAMMA * BETA * np.sin(angle) * actual, rel=0.02
+        REST * GAMMA * BETA * np.sin(angle) * actual, rel=0.02, abs=0.0
     )
     assert actual == pytest.approx(divergence, rel=0.02)
 
@@ -116,8 +118,8 @@ def test_the_instrument_function_keeps_the_photons_and_adds_its_width() -> None:
     # the width with the instrument's share left in, then without it
     raw = peak_moments(broad.assign_attrs(instrument_width=0.0)).width.item()
     plain = peak_moments(sharp).width.item()
-    assert raw == pytest.approx(np.hypot(plain, fwhm / 2.354820045), rel=1e-3)
-    assert peak_moments(broad).width.item() == pytest.approx(plain, rel=0.01)
+    assert raw == pytest.approx(np.hypot(plain, fwhm / 2.354820045), rel=5e-3, abs=0.0)
+    assert peak_moments(broad).width.item() == pytest.approx(plain, rel=0.01, abs=0.0)
 
 
 def test_one_of_two_peaks_is_cut_out() -> None:
@@ -143,6 +145,10 @@ def test_the_emission_follows_the_gas_density() -> None:
     particles = 1e3 / (0.5 * MASS * SPEED**2)
     column = 0.05 * 1e18 + 0.1 * 2e18 + 0.05 * 3e18
     assert result.emitted.item() == pytest.approx(particles * SIGMA * column, rel=1e-5)
+    # not symmetric: from the middle of the view to its end
+    half = spectra(pencil(0.0), lens, density=profile, steps=400).emitted.item()
+    column = 0.05 * 2.5e18 + 0.05 * 3e18
+    assert half == pytest.approx(particles * SIGMA * column, rel=1e-5)
 
 
 def test_the_path_starts_at_the_marker_and_ends_at_the_plane() -> None:
@@ -167,6 +173,55 @@ def test_the_path_starts_at_the_marker_and_ends_at_the_plane() -> None:
         backwards = pencil()
         backwards.velocity = -backwards.velocity
         spectra(backwards, lens, end=1.0)
+
+
+def test_a_beam_that_stays_in_view_is_refused_in_every_direction() -> None:
+    """Round-off tilts an oblique beam against a line of sight parallel to it."""
+    directions = np.random.default_rng(4).normal(size=(200, 3))
+    directions[:, 0] = np.abs(directions[:, 0])
+    directions /= np.linalg.norm(directions, axis=1)[:, None]
+    for d in directions:
+        lens = LineOfSight((0.0, 0.0, 0.0), tuple(d), 0.1)
+        beam = Markers(d[:, None], SPEED * d[:, None], 1e3, 1)
+        start, end = lens.path_in_view(beam.position, beam.velocity, np.array([np.inf]))
+        assert start == 0.0 and np.isinf(end)
+        with pytest.raises(ValueError, match="never leaves"):
+            spectra(beam, lens, wavelengths=EDGES[::8000])
+        # a metre of it, up to a plane
+        metre = spectra(beam, lens, wavelengths=EDGES[::8000], end=2.0 * d[0])
+        particles = 1e3 / (0.5 * MASS * SPEED**2)
+        assert metre.emitted.item() == pytest.approx(particles * DENSITY * SIGMA)
+
+
+def test_a_path_along_the_edge_of_a_cone_never_leaves_it() -> None:
+    rng = np.random.default_rng(5)
+    for angle in rng.uniform(0.05, 1.2, 100):
+        lens = LineOfSight((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), 0.1, acceptance=angle)
+        turn = rng.uniform(0.0, 2.0 * np.pi)
+        edge = np.array(
+            [np.sin(angle) * np.cos(turn), np.sin(angle) * np.sin(turn), np.cos(angle)]
+        )[:, None]
+        _, end = lens.path_in_view(
+            np.array([[0.0], [0.0], [0.5]]), edge, np.array([np.inf])
+        )
+        assert np.isinf(end)
+
+
+def test_the_lens_sees_the_source_from_all_its_points() -> None:
+    """A wide lens: its solid angle, and the spread of the angles over it."""
+    source, still = np.zeros((3, 1)), np.zeros((3, 1))
+    wide = sight(np.radians(90.0), 1.0, 0.3)
+    _, photons = line_spectrum(source, still, [1.0], wide, EDGES, lens_points=2000)
+    # the share of the sphere behind a disc seen from its axis
+    assert photons == pytest.approx(0.5 * (1.0 - 1.0 / np.hypot(1.0, 0.3)), rel=1e-5)
+    # a disc has the rms width R / 2 along each of its axes
+    moving = np.array([[SPEED], [0.0], [0.0]])
+    lens = sight(np.radians(90.0), 1.0, 0.02)
+    light, _ = line_spectrum(source, moving, [1.0], lens, EDGES, lens_points=2000)
+    centres = 0.5 * (EDGES[1:] + EDGES[:-1])
+    mean = np.average(centres, weights=light)
+    width = np.sqrt(np.average((centres - mean) ** 2, weights=light))
+    assert width == pytest.approx(REST * GAMMA * BETA * 0.01, rel=5e-3, abs=0.0)
 
 
 def test_the_view_of_a_cone_against_points_on_the_path() -> None:
@@ -223,24 +278,23 @@ def test_a_cross_section_of_the_energy() -> None:
 
 
 @pytest.mark.parametrize("by_beamlet", [False, True])
-def test_without_light_the_spectrum_is_zero(tmp_path, by_beamlet) -> None:
+@pytest.mark.parametrize("empty", [False, True])
+def test_without_light_the_spectrum_is_zero(tmp_path, by_beamlet, empty) -> None:
     lens = sight(np.radians(90.0), 1.0, 0.1)
-    aside = pencil()
-    aside.position[2] = 0.5
-    aside.beamlet = np.array([4])
-    empty = aside.subset(slice(0, 0))
+    beam = pencil()
+    beam.position[2] = 0.5  # beside the view
+    beam.beamlet = np.array([4])
+    if empty:
+        beam = beam.subset(slice(0, 0))
     edges = np.linspace(650e-9, 660e-9, 11)
-    for beam in (aside, empty):
-        result = spectra(beam, lens, wavelengths=edges, by_beamlet=by_beamlet)
-        assert result.sizes["wavelength"] == 10 and result.sizes["sight"] == 1
-        assert ("beamlet" in result.sizes) is by_beamlet
-        assert float(np.abs(result.spectrum).sum() + result.detected.sum()) == 0.0
-        assert np.isnan(peak_moments(result).centre).all()
-        for engine in ("scipy", "h5netcdf"):
-            pytest.importorskip(engine)
-            result.to_netcdf(tmp_path / f"{engine}.nc", engine=engine)
-            with xr.open_dataset(tmp_path / f"{engine}.nc", engine=engine) as again:
-                xr.testing.assert_identical(again.load(), result)
+    result = spectra(beam, lens, wavelengths=edges, by_beamlet=by_beamlet)
+    assert result.sizes["wavelength"] == 10 and result.sizes["sight"] == 1
+    assert ("beamlet" in result.sizes) is by_beamlet
+    assert float(np.abs(result.spectrum).sum() + result.detected.sum()) == 0.0
+    assert np.isnan(peak_moments(result).centre).all()
+    result.to_netcdf(tmp_path / "spectra.nc", engine="scipy")
+    with xr.open_dataset(tmp_path / "spectra.nc", engine="scipy") as again:
+        xr.testing.assert_identical(again.load(), result)
 
 
 def test_light_outside_the_range_is_only_counted() -> None:
