@@ -7,6 +7,13 @@ on:
       - devel
   # any base: a stacked pull request targets the branch below it
   pull_request:
+  schedule:
+    - cron: "41 1 * * *" # all tests of devel; does nothing if devel did not change
+  workflow_dispatch: # all tests, on any branch
+
+concurrency:
+  group: tests-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # A PR to main or a push to main (the release) uses PyPI versions only; devel uses the
@@ -14,20 +21,34 @@ env:
   UV_NO_SOURCES: ${{ (github.base_ref || github.ref_name) == 'main' }}
 
 jobs:
+  # "none" for a commit that already passed a nightly run
+  plan:
+    if: github.event_name == 'schedule'
+    permissions:
+      actions: read
+      contents: read
+    uses: max-models/template-python/.github/workflows/shared_plan.yml@devel
+
   pytest:
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.outputs.level != 'none' }}
     name: pytest (Python ${{ matrix.python-version }}, ${{ matrix.backend }})
     runs-on: ubuntu-latest
     # the suite takes a few minutes; a hang (e.g. a deadlocked worker process) fails fast
     timeout-minutes: 20
+    # fake-cupy runs the CuPy code paths (the kernels' CUDA dispatch) on cunumpy's
+    # host-memory stand-in for CuPy
     strategy:
       fail-fast: false
-      matrix:
-        # A pull request into devel runs the oldest and the newest Python; the push to devel after
-        # it, and everything that targets main, runs all of them.
-        python-version: ${{ fromJSON(github.event_name == 'pull_request' && github.base_ref != 'main' && '["3.10", "3.13"]' || '["3.10", "3.11", "3.12", "3.13"]') }}
-        # fake-cupy runs the CuPy code paths (the kernels' CUDA dispatch) on cunumpy's
-        # host-memory stand-in for CuPy
-        backend: [numpy, fake-cupy]
+      # A pull request into devel and a push to devel have two jobs, one with the
+      # oldest and one with the newest Python; the nightly run, and everything that targets main,
+      # runs every combination.
+      matrix: >-
+        ${{ fromJSON(contains(fromJSON('["pull_request", "push"]'), github.event_name) && (github.base_ref || github.ref_name) != 'main'
+        && '{"include": [
+        {"python-version": "3.10", "backend": "numpy"},
+        {"python-version": "3.13", "backend": "fake-cupy"}]}'
+        || '{"python-version": ["3.10", "3.11", "3.12", "3.13"], "backend": ["numpy", "fake-cupy"]}') }}
 
     env:
       CUNUMPY_FAKE_CUPY: ${{ matrix.backend == 'fake-cupy' && '1' || '' }}
@@ -69,6 +90,8 @@ jobs:
   # BeamOptics on two ranks. The matrix above has no MPI and skips these tests; the ones with
   # PETSc are skipped here too (it has no wheels).
   mpi:
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.outputs.level != 'none' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -118,16 +141,28 @@ jobs:
   # The one check that a PR into devel requires: it fails unless every job above passed.
   tests-ok:
     if: always()
-    needs: [pytest, mpi, no-direct-references]
+    needs: [plan, pytest, mpi, no-direct-references]
     runs-on: ubuntu-latest
     permissions: {}
     steps:
       - name: Check that every job passed
         env:
           RESULTS: ${{ toJSON(needs) }}
-          MAY_SKIP: "no-direct-references"
+          # only a nightly run has a plan, and one without new commits skips the tests
+          MAY_SKIP: plan no-direct-references ${{ needs.plan.outputs.level == 'none' && 'pytest mpi' || '' }}
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$RESULTS" | jq -e --arg skip "$MAY_SKIP" 'all(to_entries[];
             .value.result == "success"
             or (.value.result == "skipped" and (.key | IN($skip | split(" ")[]))))' > /dev/null
+
+  # An issue when the nightly tests of devel fail, closed when they pass again.
+  report:
+    if: always() && contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name) && needs.plan.outputs.level != 'none'
+    needs: [plan, pytest, mpi, no-direct-references]
+    permissions:
+      actions: read
+      issues: write
+    uses: max-models/template-python/.github/workflows/shared_failure_issue.yml@devel
+    with:
+      results: ${{ toJSON(needs) }}
