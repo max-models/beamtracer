@@ -22,7 +22,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        # A pull request into devel runs the oldest and the newest Python; the push to devel after
+        # it, and everything that targets main, runs all of them.
+        python-version: ${{ fromJSON(github.event_name == 'pull_request' && github.base_ref != 'main' && '["3.10", "3.13"]' || '["3.10", "3.11", "3.12", "3.13"]') }}
         # fake-cupy runs the CuPy code paths (the kernels' CUDA dispatch) on cunumpy's
         # host-memory stand-in for CuPy
         backend: [numpy, fake-cupy]
@@ -51,7 +53,10 @@ jobs:
         run: uv run python -c "import cunumpy as xp; print(xp.get_backend()); assert xp.get_backend() == '${{ env.CUNUMPY_BACKEND }}'"
 
       - name: Run tests with coverage
-        run: uv run pytest -p no:cacheprovider --cov --cov-report=xml --cov-report=term .
+        env:
+          OMP_NUM_THREADS: 1 # the four workers fill the cores
+          OPENBLAS_NUM_THREADS: 1
+        run: uv run pytest -p no:cacheprovider -n 4 --dist worksteal --durations 10 --cov --cov-report=xml --cov-report=term .
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v7
