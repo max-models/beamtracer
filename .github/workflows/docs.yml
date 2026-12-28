@@ -36,7 +36,14 @@ jobs:
       pre-notebooks: |
         echo "OMP_NUM_THREADS=1" >> "$GITHUB_ENV"
         uv run python docs/tools/compile_kernels.py
-      pre-build: uv run python docs/tools/examples.py
+      # a pull request into devel (LIGHT, a merge commit) runs only the example scripts it changes
+      pre-build: |
+        if [ "$LIGHT" = true ]; then
+          git fetch --quiet --depth=2 origin "$GITHUB_SHA"
+          uv run python docs/tools/examples.py --changed "$GITHUB_SHA^1"
+        else
+          uv run python docs/tools/examples.py
+        fi
       smoke-paths: |
         getting-started/installation/index.html
         getting-started/live-demo/index.html
