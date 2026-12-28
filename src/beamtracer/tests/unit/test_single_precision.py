@@ -175,11 +175,21 @@ def emulate(name: str, precision: str | None) -> None:
         check(name, precision)
 
 
+#: The cases that a pull request into devel runs, in 2D and 3D.
+FAST_CASES = ("planar", "solids")
+
+
 @pytest.mark.skipif(emulation_compiler() is None, reason="no C++ compiler")
 @pytest.mark.parametrize(
     ("name", "precision"),
-    [(name, None) for name in CASES]
-    + [(name, "float64") for name in ("planar", "cylindrical", "self field", "solids")],
+    [
+        pytest.param(name, None, marks=() if name in FAST_CASES else pytest.mark.slow)
+        for name in CASES
+    ]
+    + [
+        pytest.param(name, "float64", marks=pytest.mark.slow)
+        for name in ("planar", "cylindrical", "self field", "solids")
+    ],
 )
 def test_the_emulated_gpu_path_agrees_with_the_host_tracer(name, precision) -> None:
     run_in_fake_cupy_subprocess(

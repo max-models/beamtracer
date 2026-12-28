@@ -69,6 +69,7 @@ def assert_moments(markers, position, velocity, num):
     np.testing.assert_array_less(np.abs(got - exact), 5.0 * sigma)
 
 
+@pytest.mark.slow
 def test_round_trip_moments_and_current():
     """Current, energy, size, angle and emittance of the markers, particles and back."""
     markers = beam()

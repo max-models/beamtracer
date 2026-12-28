@@ -212,6 +212,7 @@ def test_no_magnets_give_no_field_and_no_kick():
     assert np.all(magnet_kicks(None, 1.0, integrals) == 0.0)  # no response needed
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("charge", [1.0, -1.0])
 def test_the_kick_from_the_coefficient_matches_a_run_in_the_map(charge):
     """A field-free channel: the rows' field turns the beamlet by q int B dx / p."""

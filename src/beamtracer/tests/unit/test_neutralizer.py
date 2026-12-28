@@ -54,6 +54,7 @@ def test_a_parallel_beam_reproduces_the_global_model_along_the_axis(parallel) ->
     assert sum(result.exit_fractions.values()) == pytest.approx(1.0, abs=1e-9)
 
 
+@pytest.mark.slow
 def test_a_diverging_beam_loses_particles_and_neutrals_on_the_walls() -> None:
     channel = NeutralizerChannel(
         neutralizer(), beam_width=0.08, divergence=0.01, num_particles=60
@@ -82,6 +83,7 @@ def test_the_beam_case_is_checked(parallel) -> None:
         )
 
 
+@pytest.mark.slow
 def test_analog_trajectories_reproduce_the_parallel_beam(parallel) -> None:
     """One state per trajectory: the same neutral fraction, within the statistics."""
     num = 1000
@@ -198,6 +200,7 @@ def test_cross_sections_are_taken_at_the_energy_of_the_markers() -> None:
     assert fixed.charge_changing.cross_sections["gas"]["-"]["0"] == 1.2e-20
 
 
+@pytest.mark.slow
 def test_every_marker_keeps_its_own_power_and_direction() -> None:
     """A marker of a tenth of the power hits the wall; the others pass."""
     coarse = {"cell": 0.01, "max_iterations": 2}
@@ -241,6 +244,7 @@ def test_a_beam_lost_on_the_walls_leaves_nothing_at_the_exit(mode) -> None:
     assert 0.0 < result.path_fractions.sum() < 1.0
 
 
+@pytest.mark.slow
 def test_analog_mode_takes_markers() -> None:
     channel = NeutralizerChannel(
         neutralizer(), incoming=sheet(200), mode="analog", seed=5, max_iterations=2
@@ -251,6 +255,7 @@ def test_analog_mode_takes_markers() -> None:
     assert set(np.unique(hits)) <= {0.0, 1.0}
 
 
+@pytest.mark.slow
 def test_an_accelerators_beamlets_go_through_the_neutralizer() -> None:
     """Accelerator, markers, grid of apertures, neutralizer: no particle is lost."""
     gap = 0.1
@@ -463,6 +468,7 @@ def test_impossible_plasmas_and_beams_are_refused(change) -> None:
         plasma_compensation(**{**given, **change})
 
 
+@pytest.mark.slow
 def test_the_compensation_follows_from_the_channels_own_plasma() -> None:
     """A thin gas, whose plasma compensates the beam in part."""
     settings = {"beam_width": 0.06, "cell": 0.01, "num_particles": 20}
@@ -491,6 +497,7 @@ def test_the_compensation_follows_from_the_channels_own_plasma() -> None:
     )
 
 
+@pytest.mark.slow
 def test_the_compensation_is_iterated_with_the_plasma() -> None:
     """So little plasma that a part of the beam is lost, and the plasma with it."""
     thin = neutralizer(cusp=None, gas_inflow=2e19)
@@ -506,6 +513,7 @@ def test_the_compensation_is_iterated_with_the_plasma() -> None:
     assert result.compensation == pytest.approx(own, abs=channel.tolerance)
 
 
+@pytest.mark.slow
 def test_a_compensation_that_still_moves_is_not_converged(monkeypatch) -> None:
     shares = iter([1.0, 0.999, 1.0, 1.0])
     monkeypatch.setattr(
@@ -549,6 +557,7 @@ def test_the_width_of_markers_is_that_of_the_sheet_alike() -> None:
         assert narrow.width_at_entrance == pytest.approx(0.002, rel=1e-6)
 
 
+@pytest.mark.slow
 def test_the_plasma_compensates_markers_like_the_sheet() -> None:
     """The markers' width, current and energy count, not those of the neutralizer's beam."""
     thin = neutralizer(cusp=None, gas_inflow=3.0e20)
@@ -605,6 +614,7 @@ def fan(num: int = 12, power: float = 1e7) -> Markers:
     )
 
 
+@pytest.mark.slow
 def test_a_bank_of_one_channel_is_that_channel() -> None:
     result = NeutralizerBank(neutralizer(), [0.0], COARSE).solve(fan())
     alone = NeutralizerChannel(neutralizer(), incoming=fan(), **COARSE).solve()
@@ -619,6 +629,7 @@ def test_a_bank_of_one_channel_is_that_channel() -> None:
     assert alone.transmission < 0.9
 
 
+@pytest.mark.slow
 def test_equal_channels_give_equal_results() -> None:
     pitch = 0.16
     beam = Markers.concatenate([shifted(fan(), y) for y in (-pitch / 2, pitch / 2)])
@@ -650,6 +661,7 @@ def uneven():
     return beam, result
 
 
+@pytest.mark.slow
 def test_an_uneven_beam_is_counted_whole(uneven) -> None:
     beam, result = uneven
     assert result.centres == pytest.approx([0.2, 0.0, -0.2])
@@ -674,6 +686,7 @@ def test_an_uneven_beam_is_counted_whole(uneven) -> None:
     assert result.converged == (full.converged and weak.converged)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("engine", ["scipy", "h5netcdf"])
 def test_the_banks_dataset_is_read_back(uneven, tmp_path, engine) -> None:
     pytest.importorskip(engine)
@@ -694,6 +707,7 @@ def test_the_banks_dataset_is_read_back(uneven, tmp_path, engine) -> None:
         assert float(read.missed_power) == pytest.approx(7e5)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("centres", [(-0.05, 0.05), (0.3, 0.4), (0.7, 0.6)])
 def test_a_marker_on_a_shared_edge_is_counted_once(centres) -> None:
     edge = 0.5 * sum(centres)
