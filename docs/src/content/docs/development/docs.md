@@ -16,7 +16,8 @@ The site in `docs/` is built with [Astro](https://astro.build/) and
 - **Example scripts**, built from the Python scripts in `examples/` by
   `docs/tools/examples.py`. Each page shows the module docstring, the complete
   source file, and its figures, converted to web figures (`*.plotly.json`, with a picture for
-  each in light and dark mode) and embedded with the theme's `PlotlyFigure`.
+  each in light and dark mode) and embedded with the theme's `PlotlyFigure`. A pull request into `devel` runs
+  only the scripts it changes (`--changed`); the pages of the others have no plots there.
 - **API reference**, generated from the docstrings by
   [starlight-pydocs](https://ewels.github.io/starlight-pydocs/), one page per module.
 

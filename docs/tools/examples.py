@@ -1,13 +1,19 @@
-"""Build the example script pages from Python scripts and their figures, as web figures."""
+"""Build the example script pages from Python scripts and their figures, as web figures.
+
+``--changed REF`` runs only the scripts that differ from the git revision ``REF`` (all of them if
+this file or the data differ); the pages of the others show their source without plots.
+"""
 
 from __future__ import annotations
 
+import argparse
 import ast
 import json
 import os
 import re
 import runpy
 import shutil
+import subprocess
 import sys
 import warnings
 from pathlib import Path
@@ -72,24 +78,41 @@ def web_figure(fig, stem: Path, alt: str) -> list[str]:
     return attributes
 
 
-def build_example(source: Path, order: int) -> tuple[str, str]:
-    """Run one script and publish its docstring, source, and open figures."""
+def changed_scripts(ref: str) -> set[Path]:
+    """The example scripts that differ from the git revision ``ref``.
+
+    All of them if this file or something else than a script (the data) differs.
+    """
+    tool = Path(__file__).resolve()
+    names = subprocess.run(
+        [
+            "git",
+            "diff",
+            "--name-only",
+            "--relative",
+            ref,
+            "--",
+            str(SOURCES),
+            str(tool),
+        ],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    changed = {ROOT / name for name in names.splitlines()}
+    scripts = set(SOURCES.glob("*.py"))
+    others = {path for path in changed - scripts if path == tool or path.exists()}
+    return scripts if others else changed & scripts
+
+
+def run_example(source: Path, output: Path, title: str) -> list[str]:
+    """Run one script and write its open figures; returns their ``PlotlyFigure`` tags."""
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    slug = re.sub(r"[^a-z0-9]+", "-", source.stem.lower()).strip("-")
-    code = source.read_text()
-    docstring = ast.get_docstring(ast.parse(code))
-    if not docstring:
-        raise ValueError(f"{source}: a module docstring is required")
-    title, _, description = docstring.partition("\n")
-    title = title.strip().rstrip(".")
-    description = description.strip()
-    summary = description.split("\n\n", 1)[0].replace("\n", " ") or title
-    output = PUBLIC / slug
-    shutil.rmtree(output, ignore_errors=True)
     output.mkdir(parents=True)
     plt.close("all")
     previous = Path.cwd()
@@ -105,6 +128,22 @@ def build_example(source: Path, order: int) -> tuple[str, str]:
         attributes = web_figure(fig, output / f"plot-{index}", alt)
         plots.append(f"<PlotlyFigure {' '.join(attributes)} />")
     plt.close("all")
+    return plots
+
+
+def build_example(source: Path, order: int, *, run: bool = True) -> tuple[str, str]:
+    """Publish the docstring and source of one script and, with ``run``, its figures."""
+    slug = re.sub(r"[^a-z0-9]+", "-", source.stem.lower()).strip("-")
+    code = source.read_text()
+    docstring = ast.get_docstring(ast.parse(code))
+    if not docstring:
+        raise ValueError(f"{source}: a module docstring is required")
+    title, _, description = docstring.partition("\n")
+    title = title.strip().rstrip(".")
+    description = description.strip()
+    summary = description.split("\n\n", 1)[0].replace("\n", " ") or title
+    plots = run_example(source, PUBLIC / slug, title) if run else []
+    none = "This example does not produce plots." if run else "Not run in this build."
     page = [
         "---",
         f"title: {json.dumps(title)}",
@@ -123,7 +162,7 @@ def build_example(source: Path, order: int) -> tuple[str, str]:
         "",
         "## Plots",
         "",
-        "\n\n".join(plots) if plots else "This example does not produce plots.",
+        "\n\n".join(plots) if plots else none,
         "",
     ]
     CONTENT.mkdir(parents=True, exist_ok=True)
@@ -133,6 +172,12 @@ def build_example(source: Path, order: int) -> tuple[str, str]:
 
 def main() -> None:
     """Regenerate all example script pages and assets."""
+    parser = argparse.ArgumentParser(description="Build the example script pages.")
+    parser.add_argument(
+        "--changed", metavar="REF", help="run only the scripts that differ from REF"
+    )
+    ref = parser.parse_args().changed
+
     import plasma_plots
 
     # the figures' formulas as LaTeX, typeset by the theme's PlotlyFigure (MathJax)
@@ -140,9 +185,10 @@ def main() -> None:
     shutil.rmtree(CONTENT, ignore_errors=True)
     shutil.rmtree(PUBLIC, ignore_errors=True)
     examples = sorted(SOURCES.glob("*.py"))
+    to_run = set(examples) if ref is None else changed_scripts(ref)
     listing = []
     for order, source in enumerate(examples, start=1):
-        title, summary = build_example(source, order)
+        title, summary = build_example(source, order, run=source in to_run)
         slug = re.sub(r"[^a-z0-9]+", "-", source.stem.lower()).strip("-")
         listing.append(f"- [{title}](/beamtracer/example-scripts/{slug}/): {summary}")
         print(f"[examples] {source} -> {CONTENT / slug}.mdx")
