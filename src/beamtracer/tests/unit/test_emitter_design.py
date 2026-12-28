@@ -70,6 +70,7 @@ def test_the_evaluation_measures_divergence_and_impingement() -> None:
     assert COARSE.measure(model).constraints["thrust"] == -1.0
 
 
+@pytest.mark.slow
 def test_a_wider_hole_takes_less_and_the_search_finds_it() -> None:
     emitter = Emitter(num_particles=20, cells=30, levels=4, cap_angle=40.0)
     problem = emitter.problem(

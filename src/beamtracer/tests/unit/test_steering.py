@@ -161,6 +161,7 @@ def aperture_lens(values: dict[str, float]) -> BeamOpticsConfig:
     )
 
 
+@pytest.mark.slow
 def test_a_displaced_aperture_steers_as_a_thin_lens():
     """Davisson and Calbick: an aperture between the fields E1 (before) and E2 (after) is a
     lens of focal length f = 4 U / (E2 - E1); a beam d off its axis turns by -d / f.
@@ -213,6 +214,7 @@ def test_uniform_fields_in_the_configuration():
         BeamOpticsConfig.from_dict(planar)
 
 
+@pytest.mark.slow
 def test_uniform_fields_on_refined_boxes():
     """A refined box over the uniform field's box: the same deflection."""
     from beamtracer import RefinementParams

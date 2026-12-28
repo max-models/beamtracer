@@ -108,6 +108,7 @@ def value(kernel: NeighbourKernel, which: str, m: int, n: int) -> np.ndarray:
     return getattr(kernel, which)[:, column[0]]
 
 
+@pytest.mark.slow
 def test_the_kernel_pushes_outwards_and_is_symmetric(kernel):
     assert kernel.reach == 2
     assert kernel.offsets.shape == (2, 24)
@@ -158,6 +159,7 @@ def test_the_kernel_is_the_field_of_the_lit_beamlet():
     assert kick == pytest.approx(slope, rel=0.15)
 
 
+@pytest.mark.slow
 def test_the_quarter_measures_the_whole_array():
     whole = neighbour_kernel(
         lambda case: array(case, reach=1, quarter=False), CURRENT, (PITCH, PITCH), EXIT
@@ -329,6 +331,7 @@ GROUP = ApertureGrid(
 )
 
 
+@pytest.mark.slow
 def test_a_group_is_the_sum_of_its_parts(kernel):
     """The kicks of a 3 x 3 group against the kernel: the closed apertures around it in
     the vacuum field, the neighbours' space charge, also for uneven currents."""
@@ -362,6 +365,7 @@ def test_a_group_is_the_sum_of_its_parts(kernel):
     assert np.all(even.emittance_y > 0.0) and np.all(even.emittance_z > 0.0)
 
 
+@pytest.mark.slow
 def test_rows_moved_in_the_second_grid_steer_as_one_aperture_does():
     """A pair of rows moved apart against the coefficient of the centre aperture moved
     alone (Davisson and Calbick: -E_1 / (4 U) = -52 1/m); the rest is the moved

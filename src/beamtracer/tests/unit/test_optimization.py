@@ -288,6 +288,7 @@ def test_a_record_of_another_design_is_refused(tmp_path) -> None:
         Record(other, path)
 
 
+@pytest.mark.slow
 def test_process_pool_workers(tmp_path) -> None:
     problem = Problem(_square(), disc, constraints="line")
     serial = optimize(problem, seed=5, maxiter=15, popsize=6)
@@ -337,6 +338,7 @@ def test_the_record_loads_back(tmp_path) -> None:
     assert again.evaluations[0].failure == "RuntimeError: the model blew up"
 
 
+@pytest.mark.slow
 def test_a_crashed_worker_or_a_hang_is_a_failed_evaluation() -> None:
     problem = Problem(Design((Parameter("x", -2.0, 2.0),)), fragile)
     start = time.perf_counter()
@@ -380,6 +382,7 @@ def test_recheck_evaluates_the_best_designs_again(tmp_path) -> None:
     assert again.evaluated == 0 and again.reused == 3 and not CALLS
 
 
+@pytest.mark.slow
 def test_recheck_with_its_own_problem_and_constraints() -> None:
     problem = Problem(_square(), bowl)
     result = scan(problem, {"x": [0.0, 1.0, 2.0], "y": [-2.0]}, workers=2)

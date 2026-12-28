@@ -104,6 +104,7 @@ def test_a_linear_potential_moves_exactly_between_composite_meshes(three) -> Non
     np.testing.assert_allclose(moved, weights @ after.coordinates, rtol=0, atol=1e-15)
 
 
+@pytest.mark.slow
 def test_adaptive_boxes_bring_the_beam_close_to_that_of_a_fine_mesh() -> None:
     """The extraction of the mesh refinement example: one adaptive level.
 

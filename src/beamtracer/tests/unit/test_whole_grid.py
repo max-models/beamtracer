@@ -239,6 +239,7 @@ def test_an_aperture_that_is_switched_off_puts_no_electrons_on_the_grids():
     assert np.allclose(grid_power[~off], 1.6e-3, rtol=1e-12)
 
 
+@pytest.mark.slow
 def test_a_thousand_apertures_assemble_fast():
     """1280 apertures of 10^4 markers each: well under a minute on one core."""
     lib = library(num=10_000)

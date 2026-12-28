@@ -143,6 +143,7 @@ def _quadrupole(quarter: bool) -> BeamOpticsConfig:
     )
 
 
+@pytest.mark.slow
 def test_a_quadrupole_focuses_in_one_plane_and_its_quarter_traces_the_whole() -> None:
     whole = BeamOptics(_quadrupole(quarter=False)).run()
     quarter = BeamOptics(_quadrupole(quarter=True)).run()

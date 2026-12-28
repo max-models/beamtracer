@@ -153,6 +153,7 @@ def _drift(
     return float(edge.max()) - radius
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("coordinates", ["cylindrical", "cartesian"])
 @pytest.mark.parametrize("fraction", [0.0, 0.5])
 def test_the_pinch_scales_the_space_charge_by_one_minus_f_minus_beta_squared(
@@ -164,6 +165,7 @@ def test_the_pinch_scales_the_space_charge_by_one_minus_f_minus_beta_squared(
     assert with_field / without == pytest.approx(expected, rel=0.02)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("coordinates", ["cylindrical", "cartesian"])
 def test_the_pinch_on_a_graded_beam_axis(coordinates) -> None:
     without = _drift(coordinates, fraction=0.0, own=False, graded=True)
@@ -171,6 +173,7 @@ def test_the_pinch_on_a_graded_beam_axis(coordinates) -> None:
     assert with_field / without == pytest.approx(1.0 - BETA2, rel=0.02)
 
 
+@pytest.mark.slow
 def test_the_pinch_in_3d() -> None:
     neumann = FieldBoundaryCondition.neumann(0.0)
     zero = FieldBoundaryCondition.dirichlet(0.0)

@@ -271,6 +271,7 @@ def test_the_grids_are_drawn_closed_and_inside_the_box() -> None:
 # -- the neutralizer channel -----------------------------------------------------------
 
 
+@pytest.mark.slow
 def test_the_channel_loses_neutrals_as_the_beam_diverges(
     tmp_path, monkeypatch, capsys
 ) -> None:

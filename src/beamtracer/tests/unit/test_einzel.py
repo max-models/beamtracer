@@ -57,6 +57,7 @@ def test_the_evaluation_measures_the_spot_field_and_loss() -> None:
     assert narrow.constraints["loss"] > 0.0 and not narrow.feasible
 
 
+@pytest.mark.slow
 def test_the_scan_minimum_and_the_optimiser_agree_in_1d() -> None:
     problem = COARSE.problem({"voltage": (13e3, 17e3)})
     voltages = np.linspace(13e3, 17e3, 17)
@@ -88,6 +89,7 @@ def test_the_thin_lens_estimate_of_a_weak_lens() -> None:
     assert lens.paraxial_voltage() == pytest.approx(optimum, rel=0.01)
 
 
+@pytest.mark.slow
 def test_the_surface_field_constraint_holds_at_the_3d_optimum() -> None:
     lens = EinzelLens(cell=1e-3, num_particles=12, field_limit=3e6)
     problem = lens.problem(
