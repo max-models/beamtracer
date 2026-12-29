@@ -14,6 +14,7 @@
 #include "cunumpy/array_view.cuh"
 #include "cunumpy/atomic.cuh"
 #include "mpiparticles/kernels/boris.cuh"
+#include "patchwork/kernels/linear_cell.cuh"
 
 // x + d of a step. The float one is a compensated sum: low carries what the rounding of the
 // position drops into the next step, so that hundreds of steps do not add up their
@@ -49,6 +50,8 @@ __device__ static int patch_of(
     return n_patches - 1;
 }
 
+// The field on the edges at (px, py), linear in the cell of each component. A point beyond the mesh
+// (a stage of a step that leaves it) gets the field of the end cell continued.
 template <typename Real>
 __device__ static void edge_field_2d(
     Real px, Real py, const Array1D<Real>& fxs, const Array1D<Real>& fys,
@@ -60,20 +63,16 @@ __device__ static void edge_field_2d(
     const int ny = (int)patch_int(pp, 1);
     const Real sx = (px - patch_real(pp, 0)) / patch_real(pp, 2);
     const Real sy = (py - patch_real(pp, 1)) / patch_real(pp, 2);
-    const Real s = sx + Real(0.5);
-    int i = min(max((int)floor(s), 0), nx - 1);
-    int j = min(max((int)floor(sy), 0), ny - 2);
-    Real u = s - i;
-    Real w = sy - j;
+    int i, j;
+    Real u, w;
+    patchwork_open_cell(sx + Real(0.5), nx + 1, &i, &u);
+    patchwork_open_cell(sy, ny, &j, &w);
     long long c = patch_int(pp, 2) + i * ny + j;  // fx (nx + 1, ny)
     Real low = fxs(c) + w * (fxs(c + 1) - fxs(c));
     Real high = fxs(c + ny) + w * (fxs(c + ny + 1) - fxs(c + ny));
     *ex = low + u * (high - low);
-    const Real t = sy + Real(0.5);
-    i = min(max((int)floor(sx), 0), nx - 2);
-    j = min(max((int)floor(t), 0), ny - 1);
-    u = sx - i;
-    w = t - j;
+    patchwork_open_cell(sx, nx, &i, &u);
+    patchwork_open_cell(sy + Real(0.5), ny + 1, &j, &w);
     c = patch_int(pp, 3) + i * (ny + 1) + j;  // fy (nx, ny + 1)
     low = fys(c) + w * (fys(c + 1) - fys(c));
     high = fys(c + ny + 1) + w * (fys(c + ny + 2) - fys(c + ny + 1));

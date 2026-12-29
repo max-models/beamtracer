@@ -13,8 +13,11 @@ import cunumpy as xp
 
 from beamtracer.kernels import KERNEL_PACKAGE
 
-# the CUDA version includes mpiparticles' boris.cuh (the relativistic Boris block)
+# the CUDA version includes mpiparticles' boris.cuh (the relativistic Boris block),
+# patchwork's linear_cell.cuh and simgeometry's solid_records.cuh
 kernel = KERNEL_PACKAGE.from_folder(
     __name__,
-    include_dirs=xp.kernels.source_roots("beamtracer", "mpiparticles", "simgeometry"),
+    include_dirs=xp.kernels.source_roots(
+        "beamtracer", "mpiparticles", "patchwork", "simgeometry"
+    ),
 )

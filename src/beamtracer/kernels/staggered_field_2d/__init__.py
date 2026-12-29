@@ -9,6 +9,11 @@ Pyccel version, or the NumPy version if Pyccel is unavailable (see
 ``cunumpy.kernels.set_host_kernel_implementation`` to choose).
 """
 
+import cunumpy as xp
+
 from beamtracer.kernels import KERNEL_PACKAGE
 
-kernel = KERNEL_PACKAGE.from_folder(__name__)
+# the CUDA version includes patchwork's linear_cell.cuh
+kernel = KERNEL_PACKAGE.from_folder(
+    __name__, include_dirs=xp.kernels.source_roots("beamtracer", "patchwork")
+)

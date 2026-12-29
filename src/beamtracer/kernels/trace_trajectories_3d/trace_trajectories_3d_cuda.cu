@@ -19,6 +19,7 @@
 #include "cunumpy/array_view.cuh"
 #include "cunumpy/atomic.cuh"
 #include "mpiparticles/kernels/boris.cuh"
+#include "patchwork/kernels/linear_cell.cuh"
 #include "simgeometry/kernels/solid_records.cuh"
 
 // x + d of a step. The float one is a compensated sum: low carries what the rounding of the
@@ -41,14 +42,16 @@ __device__ static int clamp_index(int i, int high) {
 }
 
 // Trilinear interpolation of the (n0, n1, n2) array flattened at f(offset + ...) at the
-// fractional index (s, t, u), the cell clamped to [0, n - 2] on each axis.
+// fractional index (s, t, u). A point beyond an end (a stage of a step that leaves the mesh) gets
+// the field of the end cell continued.
 template <typename Real>
 __device__ static Real trilinear(const Array1D<Real>& f, long long offset, long long n0,
                                    long long n1, long long n2, Real s, Real t, Real u) {
-    const int i = clamp_index((int)floor(s), (int)n0 - 2);
-    const int j = clamp_index((int)floor(t), (int)n1 - 2);
-    const int l = clamp_index((int)floor(u), (int)n2 - 2);
-    const Real a = s - i, b = t - j, c = u - l;
+    int i, j, l;
+    Real a, b, c;
+    patchwork_open_cell(s, (int)n0, &i, &a);
+    patchwork_open_cell(t, (int)n1, &j, &b);
+    patchwork_open_cell(u, (int)n2, &l, &c);
     const long long dj = n2, di = n1 * n2;
     const long long q = offset + i * di + j * dj + l;
     return (Real(1.0) - a) * ((Real(1.0) - b) * ((Real(1.0) - c) * f(q) + c * f(q + 1))
@@ -74,10 +77,11 @@ __device__ static int patch_of(Real px, Real py, Real pz,
 template <typename Real>
 __device__ static Real node_field(const Array4D<Real>& bn, long long n0, Real s,
                                     Real t, Real u) {
-    const int i = clamp_index((int)floor(s), (int)(bn.shape[1]) - 2);
-    const int j = clamp_index((int)floor(t), (int)(bn.shape[2]) - 2);
-    const int l = clamp_index((int)floor(u), (int)(bn.shape[3]) - 2);
-    const Real a = s - i, b = t - j, c = u - l;
+    int i, j, l;
+    Real a, b, c;
+    patchwork_open_cell(s, (int)bn.shape[1], &i, &a);
+    patchwork_open_cell(t, (int)bn.shape[2], &j, &b);
+    patchwork_open_cell(u, (int)bn.shape[3], &l, &c);
     return (Real(1.0) - a) * ((Real(1.0) - b) * ((Real(1.0) - c) * bn(n0, i, j, l) + c * bn(n0, i, j, l + 1))
                         + b * ((Real(1.0) - c) * bn(n0, i, j + 1, l) + c * bn(n0, i, j + 1, l + 1)))
          + a * ((Real(1.0) - b) * ((Real(1.0) - c) * bn(n0, i + 1, j, l) + c * bn(n0, i + 1, j, l + 1))
